@@ -1,0 +1,33 @@
+import type { FunctionDeclaration } from "@google/genai";
+import { z } from "zod";
+import type { Contact } from "../../../generated/prisma/client.js";
+
+/** Uma vez que a IA é chamada para responder ao cliente. Pode ter vários usos de ferramenta. */
+export type Turn = symbol;
+
+export interface Tool {
+  declaration: FunctionDeclaration;
+  /** O que volta para a IA. Recusas também voltam por aqui, para ela explicar ao cliente. */
+  run(args: unknown, contact: Contact, turn: Turn): Promise<Record<string, unknown>>;
+}
+
+/** O mesmo esquema descreve os parâmetros para a IA e confere o que ela mandou. */
+export function defineTool<T extends z.ZodObject>(tool: {
+  name: string;
+  description: string;
+  parameters: T;
+  run(args: z.output<T>, contact: Contact, turn: Turn): Promise<Record<string, unknown>>;
+}): Tool {
+  const { $schema: _, ...parametersJsonSchema } = z.toJSONSchema(tool.parameters);
+  return {
+    declaration: { name: tool.name, description: tool.description, parametersJsonSchema },
+    async run(args, contact, turn) {
+      const parsed = tool.parameters.safeParse(args ?? {});
+      if (!parsed.success) {
+        const problems = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
+        return { erro: "parametros_invalidos", detalhes: problems };
+      }
+      return tool.run(parsed.data, contact, turn);
+    },
+  };
+}

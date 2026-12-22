@@ -1,0 +1,282 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, beforeEach, test } from "node:test";
+import { DateTime } from "luxon";
+import { lastResult, lastText, say, use, type GeminiRequest } from "../simulator/fake-gemini.js";
+import { loadBusinessInfo } from "../src/modules/ai/prompt.js";
+import { FAILURE_REPLY } from "../src/modules/ai/agent.js";
+import { parseEnv } from "../src/config/env.js";
+import { ADMIN, CLIENT, createHarness, upsert, type Harness } from "./helpers.js";
+
+let bot: Harness;
+before(async () => {
+  bot = await createHarness({}, { ai: "fake", businessInfo: "Escritório Modelo" });
+});
+beforeEach(async () => {
+  bot.gemini.requests.length = 0;
+  bot.evolution.sent.length = 0;
+  bot.evolution.downloads.length = 0;
+  bot.evolution.media = null;
+  bot.google.events.clear();
+  await bot.db.appointment.deleteMany();
+  await bot.db.contact.deleteMany();
+});
+after(() => bot.close());
+
+/** Manda a mensagem do cliente e devolve o que o bot respondeu a ele. */
+async function send(text: string, message?: Record<string, unknown>): Promise<string[]> {
+  const from = bot.evolution.sent.length;
+  await bot.post(upsert(message ? { message } : { text }));
+  await bot.conversation.idle();
+  return bot.evolution.sent.slice(from).filter((m) => m.number === CLIENT).map((m) => m.text);
+}
+const alerts = () => bot.evolution.sent.filter((m) => m.number === ADMIN).map((m) => m.text);
+const contact = () => bot.db.contact.findUniqueOrThrow({ where: { phone: CLIENT } });
+
+const today = () => DateTime.now().setZone("America/Recife");
+const period = () => ({ data_inicio: today().toISODate()!, data_fim: today().plus({ days: 7 }).toISODate()! });
+const booking = (start: string) => ({
+  nome: "Maria Silva",
+  email: "maria@example.com",
+  data_hora_inicio: start,
+  assunto: "Consulta",
+});
+/** O último horário livre devolvido por consultar_agenda, como a IA o escreveria. */
+function pick(request: GeminiRequest): string {
+  const days = Object.entries(lastResult(request)!.response.horarios_livres as Record<string, string[]>);
+  const [day, times] = days.at(-1)!;
+  return `${day.slice(0, 10)}T${times.at(-1)}`;
+}
+
+test("a IA recebe data e hora de Recife, os dados do escritório e as três ferramentas", async () => {
+  bot.gemini.brain = () => say("Olá!");
+  assert.deepEqual(await send("oi"), ["Olá!"]);
+  const [request] = bot.gemini.requests;
+  assert.match(request!.system, new RegExp(`${today().year}, \\d\\d:\\d\\d \\(America/Recife, UTC-03:00\\)`));
+  assert.ok(request!.system.includes(`Data ISO: ${today().toISODate()}`));
+  assert.ok(request!.system.includes("Escritório Modelo"));
+  assert.deepEqual(request!.tools.sort(), ["agendar_reuniao", "chamar_humano", "consultar_agenda"]);
+});
+
+test("consulta, combina com o cliente e agenda", async () => {
+  let chosen = "";
+  bot.gemini.brain = (r) => {
+    const result = lastResult(r);
+    if (result?.name === "consultar_agenda") return say(`Tenho ${(chosen = pick(r))}`);
+    if (result) return say(result.response.agendado ? `Marcado! ${result.response.link_meet}` : "Posso confirmar?");
+    return lastText(r).includes("marcar") ? use("consultar_agenda", period()) : use("agendar_reuniao", booking(chosen));
+  };
+  await send("quero marcar uma reunião");
+  assert.deepEqual(await send("Maria Silva, maria@example.com"), ["Posso confirmar?"]);
+  assert.equal(await bot.db.appointment.count(), 0);
+  const [confirmation] = await send("sim");
+  assert.match(confirmation!, /^Marcado! https:\/\/meet\.google\.com/);
+
+  const [appointment] = await bot.db.appointment.findMany({ include: { contact: true } });
+  assert.equal(appointment!.contact.phone, CLIENT);
+  assert.equal(appointment!.startsAt.getTime(), DateTime.fromISO(chosen, { zone: "America/Recife" }).toMillis());
+  assert.equal(appointment!.contact.email, "maria@example.com");
+
+  bot.gemini.brain = () => say("ok");
+  await send("obrigada");
+  assert.match(bot.gemini.requests.at(-1)!.system, /Próximas reuniões:\n- .*: Consulta/);
+});
+
+test("IA que inventa um horário sem consultar é barrada", async () => {
+  const day = today().plus({ weeks: 1 }).set({ weekday: 3 }).toISODate();
+  let refusal: any;
+  bot.gemini.brain = (r) => {
+    const result = lastResult(r);
+    if (!result) return use("agendar_reuniao", booking(`${day}T09:00`));
+    refusal = result.response;
+    return say("Vou consultar a agenda.");
+  };
+  await send("marca quarta às 9h");
+  assert.equal(refusal.erro, "horario_nao_consultado");
+  assert.equal(bot.google.active().length, 0);
+});
+
+test("a IA não consegue marcar sem o cliente confirmar, nem insistindo no mesmo turno", async () => {
+  const results: any[] = [];
+  let start = "";
+  bot.gemini.brain = (r) => {
+    const result = lastResult(r);
+    if (!result) return use("consultar_agenda", period());
+    if (result.name === "consultar_agenda") start = pick(r);
+    else results.push(result.response);
+    return results.length < 3 ? use("agendar_reuniao", booking(start)) : say("Posso confirmar?");
+  };
+  await send("marca o último horário, Maria Silva, maria@example.com");
+  assert.deepEqual(results.map((r) => r.agendado), [false, false, false]);
+  assert.equal(bot.google.active().length, 0);
+
+  // Se os dados mudam, o cliente confere de novo.
+  let changed: any;
+  bot.gemini.brain = (r) => {
+    changed = lastResult(r)?.response;
+    return changed ? say("E agora?") : use("agendar_reuniao", { ...booking(start), email: "outra@example.com" });
+  };
+  await send("sim, mas meu e-mail é outra@example.com");
+  assert.equal(changed.agendado, false);
+  assert.equal(changed.confirmar_com_o_cliente.email, "outra@example.com");
+});
+
+test("horário tomado entre a consulta e a confirmação é recusado", async () => {
+  let refusal: any;
+  let start = "";
+  bot.gemini.brain = (r) => {
+    const result = lastResult(r);
+    if (!result) return start ? use("agendar_reuniao", booking(start)) : use("consultar_agenda", period());
+    if (result.name === "consultar_agenda") return use("agendar_reuniao", booking((start = pick(r))));
+    refusal = result.response;
+    return say("ok");
+  };
+  await send("quero marcar");
+  const at = DateTime.fromISO(start, { zone: "America/Recife" });
+  bot.google.addEvent("Outro", at.toJSDate(), at.plus({ minutes: 45 }).toJSDate());
+  await send("sim");
+  assert.equal(refusal.erro, "horario_ocupado");
+  assert.equal(await bot.db.appointment.count(), 0);
+});
+
+test("parâmetros inválidos voltam para a IA com a explicação", async () => {
+  let refusal: any;
+  bot.gemini.brain = (r) => {
+    const result = lastResult(r);
+    if (!result) return use("agendar_reuniao", { ...booking("2027-01-04T09:00"), email: "maria" });
+    refusal = result.response;
+    return say("Qual é o seu e-mail?");
+  };
+  await send("marca pra mim");
+  assert.equal(refusal.erro, "parametros_invalidos");
+  assert.match(refusal.detalhes[0], /^email/);
+});
+
+test("chamar_humano avisa o administrador, despede-se do cliente e pausa por 24 horas", async () => {
+  bot.gemini.brain = (r) =>
+    lastResult(r) ? say("Já chamei alguém da equipe.") : use("chamar_humano", { resumo_conversa: "Quer remarcar" });
+  assert.deepEqual(await send("quero falar com uma pessoa"), ["Já chamei alguém da equipe."]);
+  assert.equal(alerts().length, 1);
+  assert.match(alerts()[0]!, new RegExp(`Maria \\(\\+${CLIENT}\\)[^]*wa\\.me/${CLIENT}[^]*Quer remarcar`));
+  const { pausedUntil, pauseReason } = await contact();
+  assert.equal(pauseReason, "HANDOFF_REQUESTED");
+  assert.ok(Math.abs(pausedUntil!.getTime() - Date.now() - 24 * 3_600_000) < 5000);
+  assert.deepEqual(await send("alô?"), []);
+});
+
+test("se o alerta não sair, não pausa e a IA fica sabendo", async () => {
+  let refusal: any;
+  bot.gemini.brain = (r) => {
+    if (lastResult(r)) {
+      refusal = lastResult(r)!.response;
+      return say("Tive um problema técnico.");
+    }
+    bot.evolution.failNext = true;
+    return use("chamar_humano", { resumo_conversa: "x" });
+  };
+  await send("quero uma pessoa");
+  assert.equal(refusal.erro, "falha_tecnica");
+  assert.equal((await contact()).pausedUntil, null);
+});
+
+test("se um humano responde enquanto a IA pensa, a resposta dela é descartada", async () => {
+  bot.gemini.brain = async () => {
+    await bot.post(upsert({ fromMe: true, text: "deixa comigo" }));
+    return say("resposta atrasada");
+  };
+  assert.deepEqual(await send("oi"), []);
+});
+
+test("o histórico vai para a IA com os papéis certos e no máximo 15 mensagens", async () => {
+  bot.gemini.brain = () => say("resposta");
+  for (let i = 0; i < 9; i++) await send(`mensagem ${i}`);
+  await bot.post(upsert({ fromMe: true, text: "aqui é o Lucas" }));
+  await bot.db.contact.updateMany({ data: { pausedUntil: null } });
+  bot.gemini.requests.length = 0;
+  await send("última");
+  const { contents } = bot.gemini.requests[0]!;
+  const texts = contents.flatMap((c) => c.parts!.map((p) => p.text!));
+  assert.equal(texts.at(-1), "última");
+  assert.match(texts.at(-2)!, /\[Atendente\] aqui é o Lucas$/);
+  assert.ok(texts.join("\n").split("\n").length <= 15);
+  assert.ok(!texts.join("\n").includes("mensagem 0"));
+});
+
+test("áudio é baixado, transcrito e gravado antes de a IA responder", async () => {
+  bot.evolution.media = { base64: "AAAA", mimetype: "audio/ogg; codecs=opus" };
+  let mimeType: string | undefined;
+  bot.gemini.brain = (r) => {
+    const audio = r.contents[0]!.parts!.find((p) => p.inlineData);
+    if (audio) {
+      mimeType = audio.inlineData!.mimeType;
+      return say("quero marcar uma reunião");
+    }
+    return say(`Você disse: ${lastText(r)}`);
+  };
+  const reply = await send("", { audioMessage: { seconds: 3, mediaKey: { 0: 1 } } });
+  assert.deepEqual(reply, ["Você disse: quero marcar uma reunião"]);
+  assert.equal(mimeType, "audio/ogg");
+  assert.equal(bot.gemini.requests[0]!.model, "gemini-3.5-flash-lite");
+  assert.ok(bot.evolution.downloads[0].message.audioMessage && bot.evolution.downloads[0].key.id);
+  assert.equal(await bot.db.message.count({ where: { type: "AUDIO", content: "quero marcar uma reunião" } }), 1);
+});
+
+test("áudio que não dá para baixar não trava a conversa", async () => {
+  bot.gemini.brain = (r) => say(lastText(r));
+  assert.deepEqual(await send("", { audioMessage: {} }), ["[áudio não transcrito]"]);
+});
+
+test("se o Gemini falhar, o cliente é avisado e o administrador recebe um alerta só", async () => {
+  bot.gemini.brain = () => 400;
+  assert.deepEqual(await send("oi"), [FAILURE_REPLY]);
+  assert.deepEqual(await send("oi?"), [FAILURE_REPLY]);
+  assert.equal(alerts().length, 1);
+  assert.equal((await contact()).pausedUntil, null);
+});
+
+test("IA presa chamando ferramentas sem parar é interrompida", async () => {
+  bot.gemini.brain = () => use("consultar_agenda", period());
+  assert.deepEqual(await send("oi"), [FAILURE_REPLY]);
+  assert.equal(bot.gemini.requests.length, 8);
+});
+
+test("sem a agenda conectada, a IA não tem ferramentas de agendamento", async () => {
+  const offline = await createHarness({}, { ai: "fake", calendar: false });
+  try {
+    await offline.post(upsert({ text: "oi" }));
+    await offline.conversation.idle();
+    assert.deepEqual(offline.gemini.requests[0]!.tools, ["chamar_humano"]);
+    assert.match(offline.gemini.requests[0]!.system, /agenda está fora do ar/);
+  } finally {
+    await offline.close();
+  }
+});
+
+test("negocio.md: os comentários não chegam à IA", () => {
+  const dir = mkdtempSync(join(tmpdir(), "bot-wpp-"));
+  try {
+    const path = join(dir, "negocio.md");
+    writeFileSync(path, "<!--\ninstruções\n-->\n# Escritório\nSó on-line <!-- nota -->\n");
+    assert.equal(loadBusinessInfo(path), "# Escritório\nSó on-line");
+    assert.equal(loadBusinessInfo(join(dir, "não existe")), "");
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test("a IA exige o número do administrador e recusa o número de exemplo", () => {
+  const base = {
+    DATABASE_URL: "file:./dev.db",
+    EVOLUTION_API_URL: "http://localhost:8080",
+    EVOLUTION_API_KEY: "x",
+    EVOLUTION_INSTANCE: "x",
+    WEBHOOK_SECRET: "1234567890abcdef",
+    ALLOWED_PHONES: "*",
+    GEMINI_API_KEY: "x",
+  };
+  assert.throws(() => parseEnv(base), /ADMIN_WHATSAPP/);
+  assert.throws(() => parseEnv({ ...base, ADMIN_WHATSAPP: "5581999999999" }), /número de exemplo/);
+  assert.ok(parseEnv({ ...base, ADMIN_WHATSAPP: ADMIN }));
+});

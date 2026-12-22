@@ -1,0 +1,51 @@
+// Converse com a IA DE VERDADE pelo terminal: npm run conversar
+// Usa a GEMINI_API_KEY e o negocio.md. O WhatsApp e a agenda são simulados,
+// então nada é enviado a ninguém e nenhum evento real é criado.
+import { existsSync } from "node:fs";
+import { createInterface } from "node:readline";
+import { loadBusinessInfo } from "../src/modules/ai/prompt.js";
+import { ADMIN, createHarness } from "./harness.js";
+import { upsert } from "./webhook.js";
+
+if (existsSync(".env")) process.loadEnvFile(".env");
+const key = process.env.GEMINI_API_KEY;
+if (!key) {
+  console.error("Cole sua chave na linha GEMINI_API_KEY= do arquivo .env e salve.");
+  process.exit(1);
+}
+
+const optional = Object.fromEntries(
+  ["GEMINI_MODEL", "GEMINI_TRANSCRIBE_MODEL"].flatMap((name) => (process.env[name] ? [[name, process.env[name]!]] : [])),
+);
+const bot = await createHarness(
+  { GEMINI_API_KEY: key, DEBOUNCE_SECONDS: "1", ...optional },
+  { ai: "real", businessInfo: loadBusinessInfo(), logLevel: "error" },
+);
+const jid = "5581900000001@s.whatsapp.net";
+
+console.log('Você é o cliente. Escreva e tecle Enter. Para sair, escreva "sair".\n');
+const input = createInterface({ input: process.stdin, output: process.stdout, prompt: "Você: " });
+input.prompt();
+
+for await (const line of input) {
+  const text = line.trim();
+  if (text === "sair") break;
+  if (text) {
+    const before = bot.evolution.sent.length;
+    await bot.post(upsert({ jid, name: "Cliente", text }));
+    await bot.conversation.idle();
+    const sent = bot.evolution.sent.slice(before);
+    for (const m of sent) console.log(`\n${m.number === ADMIN ? "→ Alerta para o administrador" : "Bot"}: ${m.text}`);
+    if (sent.length === 0) console.log("\n(o bot está pausado: a conversa foi passada para uma pessoa)");
+    console.log();
+  }
+  input.prompt();
+}
+input.close();
+
+const events = bot.google.active();
+if (events.length > 0) console.log("\nReuniões criadas na agenda simulada:");
+for (const e of events) {
+  console.log(`  ${new Date(e.start.dateTime).toLocaleString("pt-BR", { timeZone: bot.env.TIMEZONE })}: ${e.summary}`);
+}
+await bot.close();

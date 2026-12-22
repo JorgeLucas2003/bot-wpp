@@ -1,0 +1,52 @@
+import Fastify, { LogController, type FastifyInstance } from "fastify";
+import type { Env } from "./config/env.js";
+import type { Db } from "./db/client.js";
+import type { Logger } from "./lib/logger.js";
+import { createAi } from "./modules/ai/index.js";
+import type { GeminiClient } from "./modules/ai/gemini.client.js";
+import type { BookingService } from "./modules/calendar/booking.service.js";
+import { ConversationService } from "./modules/conversation/conversation.service.js";
+import { echoReply } from "./modules/conversation/reply.js";
+import { RemindersJob } from "./modules/reminders/reminders.job.js";
+import { EvolutionClient } from "./modules/whatsapp/evolution.client.js";
+import { registerWebhook } from "./modules/whatsapp/webhook.route.js";
+
+export interface App {
+  server: FastifyInstance;
+  conversation: ConversationService;
+  /** null enquanto a agenda não está conectada. */
+  reminders: RemindersJob | null;
+}
+
+export interface AppDeps {
+  env: Env;
+  db: Db;
+  log: Logger;
+  /** null: responde um texto fixo, sem IA. */
+  gemini: GeminiClient | null;
+  /** null: a agenda não está conectada. */
+  booking: BookingService | null;
+  businessInfo: string;
+}
+
+export function createApp({ env, db, log, gemini, booking, businessInfo }: AppDeps): App {
+  const evolution = new EvolutionClient(env);
+  const ai = gemini && createAi({ env, db, evolution, gemini, booking, businessInfo, log });
+  const conversation = new ConversationService(db, evolution, ai?.buildReply ?? echoReply, env, log, ai?.transcribe);
+  const reminders =
+    booking && new RemindersJob(db, booking, (contactId, text) => conversation.send(contactId, text), env, log);
+
+  const server = Fastify({
+    loggerInstance: log,
+    // Sem uma linha de log por requisição: a Evolution chama o webhook a cada evento.
+    logController: new LogController({ disableRequestLogging: true }),
+  }) as unknown as FastifyInstance;
+
+  server.get("/health", async () => {
+    await db.$queryRaw`SELECT 1`;
+    return { status: "ok" };
+  });
+  registerWebhook(server, env, conversation);
+
+  return { server, conversation, reminders };
+}

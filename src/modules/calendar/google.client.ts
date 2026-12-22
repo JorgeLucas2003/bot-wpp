@@ -1,0 +1,112 @@
+import { auth, calendar, type calendar_v3 } from "@googleapis/calendar";
+import type { Env } from "../../config/env.js";
+import type { Interval } from "./slots.js";
+
+// O mínimo necessário: criar e ler eventos, e saber o que está ocupado.
+export const GOOGLE_SCOPES = [
+  "https://www.googleapis.com/auth/calendar.events",
+  "https://www.googleapis.com/auth/calendar.freebusy",
+];
+
+type GoogleConfig = Pick<
+  Env,
+  "GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET" | "GOOGLE_REFRESH_TOKEN" | "GOOGLE_CALENDAR_ID" | "TIMEZONE"
+>;
+
+export interface NewEvent extends Interval {
+  id: string;
+  subject: string;
+  attendeeName: string;
+  attendeeEmail: string;
+}
+
+export interface CalendarEvent extends Interval {
+  meetUrl: string | null;
+}
+
+export function isGoogleConfigured(config: GoogleConfig): boolean {
+  return Boolean(config.GOOGLE_CLIENT_ID && config.GOOGLE_CLIENT_SECRET && config.GOOGLE_REFRESH_TOKEN);
+}
+
+export class GoogleCalendarClient {
+  private readonly api: calendar_v3.Calendar;
+  private readonly calendarId: string;
+  private readonly timezone: string;
+
+  /** `simulatorUrl` troca o Google pelo simulador. */
+  constructor(config: GoogleConfig, simulatorUrl?: string) {
+    const oauth = new auth.OAuth2({
+      clientId: config.GOOGLE_CLIENT_ID,
+      clientSecret: config.GOOGLE_CLIENT_SECRET,
+      ...(simulatorUrl && { endpoints: { oauth2TokenUrl: `${simulatorUrl}/token` } }),
+    });
+    oauth.setCredentials({ refresh_token: config.GOOGLE_REFRESH_TOKEN });
+    this.api = calendar({
+      version: "v3",
+      auth: oauth,
+      timeout: 20_000,
+      ...(simulatorUrl && { rootUrl: `${simulatorUrl}/` }),
+    });
+    this.calendarId = config.GOOGLE_CALENDAR_ID;
+    this.timezone = config.TIMEZONE;
+  }
+
+  async busy(range: Interval): Promise<Interval[]> {
+    const { data } = await this.api.freebusy.query({
+      requestBody: {
+        timeMin: range.start.toISOString(),
+        timeMax: range.end.toISOString(),
+        items: [{ id: this.calendarId }],
+      },
+    });
+    const result = data.calendars?.[this.calendarId];
+    // Sem isto, uma agenda inacessível pareceria uma agenda toda livre.
+    if (!result || result.errors?.length) {
+      throw new Error(`Não consegui ler a agenda: ${result?.errors?.[0]?.reason ?? "sem resposta"}`);
+    }
+    return (result.busy ?? []).map((b) => ({ start: new Date(b.start!), end: new Date(b.end!) }));
+  }
+
+  async create(event: NewEvent): Promise<CalendarEvent> {
+    const { data } = await this.api.events.insert({
+      calendarId: this.calendarId,
+      conferenceDataVersion: 1,
+      sendUpdates: "all", // o cliente recebe o convite por e-mail
+      requestBody: {
+        id: event.id,
+        summary: event.subject,
+        start: { dateTime: event.start.toISOString(), timeZone: this.timezone },
+        end: { dateTime: event.end.toISOString(), timeZone: this.timezone },
+        attendees: [{ email: event.attendeeEmail, displayName: event.attendeeName }],
+        conferenceData: {
+          createRequest: { requestId: event.id, conferenceSolutionKey: { type: "hangoutsMeet" } },
+        },
+      },
+    });
+    return toEvent(data);
+  }
+
+  /** Devolve null se o evento não existe ou foi apagado. */
+  async get(eventId: string): Promise<CalendarEvent | null> {
+    try {
+      const { data } = await this.api.events.get({ calendarId: this.calendarId, eventId });
+      return data.status === "cancelled" ? null : toEvent(data);
+    } catch (error) {
+      if ([404, 410].includes((error as { status?: number }).status ?? 0)) return null;
+      throw error;
+    }
+  }
+
+  async remove(eventId: string): Promise<void> {
+    await this.api.events.delete({ calendarId: this.calendarId, eventId, sendUpdates: "all" });
+  }
+}
+
+function toEvent(data: calendar_v3.Schema$Event): CalendarEvent {
+  // Se alguém transformar a reunião em evento de dia inteiro, vem `date` em vez de `dateTime`.
+  return {
+    start: new Date((data.start?.dateTime ?? data.start?.date)!),
+    end: new Date((data.end?.dateTime ?? data.end?.date)!),
+    meetUrl: data.hangoutLink ?? null,
+  };
+}

@@ -1,0 +1,114 @@
+import type { Content, FunctionCall, Part } from "@google/genai";
+import type { Db } from "../../db/client.js";
+import type { Contact, Message } from "../../generated/prisma/client.js";
+import { HOUR_MS } from "../../lib/time.js";
+import type { Logger } from "../../lib/logger.js";
+import type { BusinessHours } from "../calendar/slots.js";
+import type { BuildReply, ReplyInput } from "../conversation/reply.js";
+import type { AdminAlert } from "./admin-alert.js";
+import type { GeminiClient } from "./gemini.client.js";
+import { buildSystemPrompt } from "./prompt.js";
+import type { Tool, Turn } from "./tools/tool.js";
+
+const MAX_STEPS = 8;
+
+export const FAILURE_REPLY =
+  "Desculpe, estou com um problema técnico agora. Já avisei a equipe, e alguém fala com você por aqui assim que possível.";
+
+export class Agent {
+  private readonly tools: Map<string, Tool>;
+  private readonly lastFailureAlert = new Map<string, number>();
+
+  constructor(
+    private readonly db: Db,
+    private readonly gemini: GeminiClient,
+    tools: Tool[],
+    private readonly alertAdmin: AdminAlert,
+    private readonly hours: BusinessHours,
+    private readonly businessInfo: string,
+    private readonly log: Logger,
+  ) {
+    this.tools = new Map(tools.map((tool) => [tool.declaration.name!, tool]));
+  }
+
+  readonly reply: BuildReply = async (input) => {
+    try {
+      return await this.converse(input);
+    } catch (err) {
+      this.log.error({ err }, "a IA falhou");
+      await this.reportFailure(input.contact, input.text);
+      return FAILURE_REPLY;
+    }
+  };
+
+  private async converse({ contact, history, text }: ReplyInput): Promise<string> {
+    const system = buildSystemPrompt({
+      now: new Date(),
+      hours: this.hours,
+      businessInfo: this.businessInfo,
+      contact,
+      upcoming: await this.db.appointment.findMany({
+        where: { contactId: contact.id, status: "CONFIRMED", startsAt: { gt: new Date() } },
+        orderBy: { startsAt: "asc" },
+      }),
+    });
+    const contents = [...toContents(history), { role: "user", parts: [{ text }] }];
+    const turn = Symbol("turno");
+    const declarations = [...this.tools.values()].map((tool) => tool.declaration);
+
+    for (let step = 0; step < MAX_STEPS; step++) {
+      const answer = await this.gemini.generate(system, contents, declarations);
+      const calls = answer.parts!.flatMap((part) => part.functionCall ?? []);
+      if (calls.length === 0) {
+        const reply = answer.parts!.filter((p) => p.text && !p.thought).map((p) => p.text).join("").trim();
+        if (!reply) throw new Error("a IA devolveu uma resposta vazia");
+        return reply;
+      }
+      // Devolvida sem alterações: o Gemini exige de volta a assinatura que vem junto.
+      contents.push(answer);
+      // Uma de cada vez, na ordem pedida.
+      const results: Part[] = [];
+      for (const call of calls) results.push(await this.runTool(call, contact, turn));
+      contents.push({ role: "user", parts: results });
+    }
+    throw new Error(`a IA não concluiu em ${MAX_STEPS} passos`);
+  }
+
+  private async runTool(call: FunctionCall, contact: Contact, turn: Turn): Promise<Part> {
+    let response: Record<string, unknown>;
+    try {
+      const tool = this.tools.get(call.name ?? "");
+      response = tool ? await tool.run(call.args, contact, turn) : { erro: "ferramenta_inexistente" };
+      this.log.info({ tool: call.name, erro: response.erro }, "ferramenta usada");
+    } catch (err) {
+      this.log.error({ err, tool: call.name }, "a ferramenta falhou");
+      response = {
+        erro: "falha_tecnica",
+        detalhes: "Peça desculpas, diga que houve um problema técnico e não afirme que a ação foi feita.",
+      };
+    }
+    return { functionResponse: { id: call.id, name: call.name, response } };
+  }
+
+  /** No máximo um aviso por hora por cliente, para uma queda do Gemini não encher o WhatsApp do administrador. */
+  private async reportFailure(contact: Contact, text: string): Promise<void> {
+    if (Date.now() - (this.lastFailureAlert.get(contact.id) ?? 0) < HOUR_MS) return;
+    this.lastFailureAlert.set(contact.id, Date.now());
+    await this.alertAdmin("⚠️ *A IA falhou e o cliente ficou sem resposta*", contact, `Última mensagem: ${text}`).catch(
+      (err) => this.log.error({ err }, "não consegui avisar o administrador"),
+    );
+  }
+}
+
+/** Converte o histórico para o formato do Gemini, que espera começar pelo usuário e alternar os papéis. */
+function toContents(history: Message[]): Content[] {
+  const contents: { role: string; parts: { text: string }[] }[] = [];
+  for (const message of history) {
+    const role = message.role === "CLIENT" ? "user" : "model";
+    const text = message.role === "HUMAN" ? `[Atendente] ${message.content}` : message.content;
+    const last = contents.at(-1);
+    if (last?.role === role) last.parts[0]!.text += `\n${text}`;
+    else if (last || role === "user") contents.push({ role, parts: [{ text }] });
+  }
+  return contents;
+}

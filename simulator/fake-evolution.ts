@@ -1,0 +1,43 @@
+import { createServer, type Server } from "node:http";
+import { listen, readJson } from "./http.js";
+
+/** Imita os endpoints de envio e de download de mídia da Evolution. */
+export class FakeEvolution {
+  sent: { number: string; text: string; id: string }[] = [];
+  failNext = false;
+  /** Roda depois de "enviar", antes de responder ao bot. */
+  beforeResponse: (id: string) => Promise<void> = async () => {};
+  /** O que o download de mídia devolve; null simula uma falha. */
+  media: { base64: string; mimetype: string } | null = null;
+  readonly downloads: any[] = [];
+  private server!: Server;
+
+  async start(): Promise<string> {
+    this.server = createServer(async (req, res) => {
+      const body = await readJson(req);
+      if (req.url!.startsWith("/chat/getBase64FromMediaMessage/")) {
+        this.downloads.push(body.message);
+        res.writeHead(this.media ? 201 : 400, { "content-type": "application/json" });
+        res.end(JSON.stringify(this.media ?? {}));
+        return;
+      }
+      const { number, text } = body;
+      if (this.failNext) {
+        this.failNext = false;
+        res.writeHead(500).end("{}");
+        return;
+      }
+      const id = `BOT${this.sent.length + 1}`;
+      this.sent.push({ number, text, id });
+      await this.beforeResponse(id);
+      res.writeHead(201, { "content-type": "application/json" });
+      res.end(JSON.stringify({ key: { id, fromMe: true }, messageTimestamp: Math.floor(Date.now() / 1000) }));
+    });
+    return listen(this.server);
+  }
+
+  stop(): void {
+    this.server.close();
+    this.server.closeAllConnections();
+  }
+}

@@ -1,0 +1,189 @@
+# Bot de atendimento e agendamento no WhatsApp
+
+Assistente virtual que atende os clientes de um escritório pelo WhatsApp, tira dúvidas, marca reuniões no Google Calendar e lembra o cliente antes da hora.
+
+## Para que serve
+
+Em um escritório pequeno, responder mensagens e combinar horários toma tempo, e cliente que espera demais desiste. O bot cuida dessa parte repetitiva e passa a conversa para uma pessoa quando é preciso:
+
+- **Atende a qualquer hora**, em português, por texto ou áudio.
+- **Marca reuniões** de 45 minutos em horário comercial, com link do Google Meet e convite por e-mail.
+- **Lembra o cliente** 24 horas e 2 horas antes.
+- **Sai de cena quando um humano assume:** se alguém responde pelo celular do escritório, o bot fica quieto naquela conversa por 2 horas.
+- **Chama uma pessoa da equipe** quando o cliente pede ou quando não sabe responder.
+
+## Como funciona
+
+```mermaid
+flowchart LR
+  C[Cliente no WhatsApp] <--> E[Evolution API]
+  E -- webhook --> F[Filtros e pausa]
+  F --> D[Junta mensagens<br/>por 6 s]
+  D --> A[Agente de IA<br/>Gemini]
+  A <--> T{{Ferramentas}}
+  T <--> G[Google Calendar]
+  T --> H[Alerta para o administrador]
+  A --> E
+  L[Job de lembretes] --> E
+  L <--> G
+  F & A & L --- B[(SQLite)]
+```
+
+A IA conversa, mas as regras ficam no código. Mesmo que ela erre, o bot não deixa:
+
+- marcar um horário que não foi consultado na agenda;
+- marcar antes de o cliente conferir os dados e confirmar;
+- colocar dois clientes no mesmo horário, mesmo que peçam ao mesmo tempo;
+- enviar o mesmo lembrete duas vezes.
+
+## Tecnologias
+
+Node.js, TypeScript, Fastify, Prisma com SQLite, Gemini (function calling), Google Calendar API, Evolution API, node-cron e Docker.
+
+## Estado do projeto
+
+Projeto de estudo, com um escritório fictício em `negocio.md`. Os testes automáticos simulam o WhatsApp, a agenda e a IA. A conversa também foi testada com o Gemini real. A ligação com um número de WhatsApp e com uma agenda do Google reais está implementada, mas ainda não foi testada.
+
+| Pasta | O que tem |
+|---|---|
+| `src/modules/whatsapp` | webhook, filtros, envio e espera de mensagens picadas |
+| `src/modules/conversation` | histórico e pausa do atendimento |
+| `src/modules/ai` | agente, instruções e ferramentas da IA |
+| `src/modules/calendar` | horários livres e reservas |
+| `src/modules/reminders` | lembretes |
+| `simulator` | WhatsApp, Google e Gemini simulados |
+| `tests` | testes automáticos |
+
+---
+
+# Como rodar
+
+**Para conversar com a IA sem WhatsApp e sem agenda real**, faça o passo 1 e depois o "Conversar com a IA", no passo 2.
+
+## O que você precisa
+
+- [Node.js](https://nodejs.org) 22.18 ou mais novo da linha 22, ou 24.11 ou mais novo
+- Só para o WhatsApp real: [Docker Desktop](https://www.docker.com/products/docker-desktop/) aberto e dois números, um para o bot e outro para fazer o papel de cliente
+
+## 1. Instalar
+
+No terminal, dentro da pasta do projeto (no PowerShell do Windows):
+
+```powershell
+copy .env.example .env
+npm install
+```
+
+No Mac ou Linux, use `cp` no lugar de `copy`. Se o `npm install` avisar de vulnerabilidades, não rode `npm audit fix --force`: ele troca o Prisma por uma versão antiga. Em 22/12/2026 os avisos eram só da ferramenta de linha de comando do Prisma, usada no desenvolvimento.
+
+Abra o `.env` e preencha três campos. O resto pode ficar como está.
+
+| Campo | O que colocar |
+|---|---|
+| `EVOLUTION_API_KEY` | uma senha inventada por você |
+| `WEBHOOK_SECRET` | outra senha, com 16 caracteres ou mais |
+| `ALLOWED_PHONES` | o número que fará o papel de cliente, com 55 e DDD |
+
+Depois crie o banco:
+
+```powershell
+npm run db:deploy
+```
+
+## 2. Testar com dados simulados
+
+```powershell
+npm run simular
+npm test
+```
+
+O primeiro mostra uma conversa e agendamentos passo a passo e termina com "Tudo certo". O segundo roda todos os testes automáticos e deve terminar com `fail 0`. Os dois usam um banco temporário e não precisam de internet.
+
+### Conversar com a IA
+
+1. Crie uma chave no [Google AI Studio](https://aistudio.google.com/apikey).
+2. No `.env`, cole a chave em `GEMINI_API_KEY=` e ponha em `ADMIN_WHATSAPP=` o número que recebe os pedidos de atendimento humano. Não mostre a chave a ninguém.
+3. Se quiser, troque em `negocio.md` o escritório fictício pelo seu. O que não estiver lá, a IA não afirma.
+4. Rode:
+
+```powershell
+npm run conversar
+```
+
+Você faz o papel do cliente no terminal. A IA é a de verdade, mas o WhatsApp e a agenda são simulados: nada é enviado a ninguém. Experimente pedir um horário, pedir um domingo, mandar um e-mail errado e pedir para falar com uma pessoa.
+
+O modelo padrão é o `gemini-3.5-flash-lite`. O `gemini-3.8-flash` escreve um pouco melhor, mas no plano gratuito levou de 16 a 94 segundos por resposta e só aceitou 20 pedidos por dia. Para trocar, mude `GEMINI_MODEL` no `.env`.
+
+No plano gratuito, o Google pode usar as conversas para melhorar os produtos dele. Com clientes de verdade, use o plano pago.
+
+## 3. Ligar com o WhatsApp real
+
+```powershell
+npm run evolution:up
+```
+
+Na primeira vez, espere cerca de um minuto. Depois:
+
+```powershell
+npm run evolution:setup
+npm run dev
+```
+
+O `npm run dev` fica rodando. Se o Windows perguntar sobre o firewall, permita em redes privadas: sem isso a Evolution, que está no Docker, não alcança o bot.
+
+Abra <http://localhost:8080/manager>, entre com a sua `EVOLUTION_API_KEY`, abra a instância `escritorio` e leia o QR code com o WhatsApp do bot (Aparelhos conectados → Conectar aparelho).
+
+## 4. Testar com WhatsApp
+
+| Faça isto | Deve acontecer |
+|---|---|
+| Do número cliente, mande 3 mensagens seguidas | Uns 6 segundos depois da última, chega **uma** resposta com as 3 |
+| Mande um áudio | Com a IA ligada, ela responde ao que foi dito |
+| Do celular do bot, responda ao cliente à mão | O terminal mostra "humano respondeu; bot pausado" |
+| Do cliente, mande outra mensagem | O bot fica quieto por 2 horas |
+| Mande mensagem de um número fora de `ALLOWED_PHONES`, ou em um grupo | Nada acontece e nada é gravado |
+
+Para ver as mensagens gravadas ou encerrar uma pausa antes da hora, rode `npm run db:studio` em outro terminal. Em `Contact`, apague o valor de `pausedUntil`.
+
+## 5. Conectar a agenda real
+
+1. No [Google Cloud](https://console.cloud.google.com/), crie um projeto e ative a **Google Calendar API**.
+2. Configure a tela de login (Google Auth Platform) com a conta dona da agenda. O tipo de usuário depende da conta:
+   - **Gmail comum:** use [Personal](https://console.cloud.google.com/auth/overview/personal). A escolha não pode ser mudada depois.
+   - **Google Workspace:** use **Internal**.
+   - Evite **External** em modo de teste: o acesso expira a cada 7 dias.
+3. Crie um cliente OAuth do tipo **Desktop app** e copie o ID e a senha para `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET`, no `.env`.
+4. Rode os dois comandos:
+
+```powershell
+npm run google:auth
+npm run google:check
+```
+
+O primeiro mostra um endereço para você entrar com a conta e grava o acesso no `.env`. O segundo lista horários livres, cria um evento de teste com Meet e o apaga em seguida.
+
+Com a agenda conectada, os lembretes começam sozinhos. Para desligá-los, use `REMINDERS_ENABLED=false` no `.env`. Quem marca com menos de 24 horas de antecedência recebe só o de 2 horas.
+
+Eventos de dia inteiro, como feriados, só bloqueiam a agenda se estiverem marcados como **Ocupado** no Google Calendar.
+
+## Se algo não funcionar
+
+- **"estou com um problema técnico agora":** a IA falhou. O motivo aparece no terminal: chave errada, limite do plano gratuito ou Gemini fora do ar.
+- **O bot não responde e o terminal não mostra nada:** troque `LOG_LEVEL` para `debug` e reinicie. Se nada aparecer quando chega mensagem, a Evolution não está alcançando o bot: confira o firewall e rode `npm run evolution:setup` de novo.
+- **"webhook ignorado: sem telefone (lid)":** o WhatsApp mandou um id anônimo no lugar do número, e o bot não teve como identificar o cliente.
+- **`Connection Closed` ao responder:** o WhatsApp foi desconectado. Leia o QR code de novo.
+- **Trocou o `WEBHOOK_SECRET`:** rode `npm run evolution:setup` de novo e reinicie o bot.
+
+## Privacidade
+
+O WhatsApp conectado entrega todas as conversas daquele número à Evolution, que roda no seu computador. Com o `docker-compose.yml` deste projeto, ela não guarda mensagens, contatos nem logs. O bot descarta, sem gravar, quem está fora de `ALLOWED_PHONES`. Mesmo assim, prefira um número só do escritório: a Evolution não é um serviço oficial do WhatsApp, e o número conectado corre risco de bloqueio.
+
+## Desligar
+
+`Ctrl+C` no bot e `docker compose down` para a Evolution. A conexão com o WhatsApp fica guardada.
+
+Para o bot parar de responder sem desligar nada, use `AI_ENABLED=false` no `.env` e reinicie. As mensagens continuam sendo gravadas.
+
+## Autor
+
+Desenvolvido por **Lucas** ([@JorgeLucas2003](https://github.com/JorgeLucas2003)).

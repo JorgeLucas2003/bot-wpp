@@ -1,0 +1,46 @@
+{
+  "name": "bot-wpp",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "postinstall": "prisma generate",
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/server.js",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:generate": "prisma generate",
+    "db:studio": "prisma studio",
+    "evolution:up": "docker compose up -d",
+    "evolution:setup": "tsx scripts/evolution-setup.ts",
+    "google:auth": "tsx scripts/google-auth.ts",
+    "google:check": "tsx scripts/google-check.ts",
+    "conversar": "tsx simulator/chat.ts",
+    "simular": "tsx simulator/demo.ts"
+  },
+  "dependencies": {
+    "@google/genai": "3.12.0",
+    "@googleapis/calendar": "20.2.0",
+    "@prisma/adapter-better-sqlite3": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "fastify": "5.12.10",
+    "luxon": "3.7.2",
+    "node-cron": "4.6.0",
+    "pino": "10.4.0",
+    "pino-pretty": "13.2.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/luxon": "3.7.6",
+    "@types/node": "22.20.8",
+    "prisma": "7.10.1",
+    "tsx": "4.23.16",
+    "typescript": "7.1.2"
+  }
+}

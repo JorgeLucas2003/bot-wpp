@@ -1,0 +1,102 @@
+// Datas são gravadas em UTC. A conversão para America/Recife fica em src/lib/time.ts.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite" // a URL fica em prisma.config.ts (Prisma 7)
+}
+
+enum PauseReason {
+  HUMAN_REPLIED // alguém respondeu pelo celular
+  HANDOFF_REQUESTED // a IA usou chamar_humano
+}
+
+enum MessageRole {
+  CLIENT
+  BOT
+  HUMAN // atendente, pelo celular
+}
+
+enum MessageType {
+  TEXT
+  AUDIO
+  OTHER // imagem, documento, figurinha
+}
+
+enum AppointmentStatus {
+  PENDING // horário reservado, evento ainda sendo criado no Google
+  CONFIRMED
+  CANCELLED
+}
+
+model Contact {
+  id    String  @id @default(uuid())
+  phone String  @unique // só dígitos, com DDI: 5581999999999
+  name  String?
+  email String?
+
+  // A IA responde quando pausedUntil é nulo ou já passou.
+  pausedUntil DateTime?
+  pauseReason PauseReason?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  messages     Message[]
+  appointments Appointment[]
+}
+
+model Message {
+  id        String  @id @default(uuid())
+  contactId String
+  contact   Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  // Id da mensagem no WhatsApp. Único: descarta webhook repetido
+  // e permite reconhecer o que o próprio bot enviou.
+  waMessageId String @unique
+
+  role    MessageRole
+  type    MessageType @default(TEXT)
+  content String // em áudio, a transcrição
+
+  sentAt    DateTime
+  // Só para CLIENT: nulo significa que ainda não foi tratada (retomada após reinício).
+  handledAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([contactId, sentAt]) // buscar as últimas 15
+  @@index([role, handledAt])
+}
+
+model Appointment {
+  id        String  @id @default(uuid())
+  contactId String // de onde sai o telefone do lembrete
+  contact   Contact @relation(fields: [contactId], references: [id], onDelete: Restrict)
+
+  attendeeName  String
+  attendeeEmail String
+  subject       String
+
+  startsAt DateTime
+  endsAt   DateTime
+  status   AppointmentStatus @default(PENDING)
+
+  // Início em UTC, enquanto a reserva vale; nulo ao cancelar.
+  // Por ser único, impede dois clientes no mesmo horário.
+  slotKey String? @unique
+
+  // Gerado por nós antes de chamar o Google, para uma nova tentativa não duplicar o evento.
+  googleEventId String  @unique
+  meetUrl       String?
+
+  reminder24hSentAt DateTime?
+  reminder2hSentAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, startsAt]) // busca do job de lembretes
+}
