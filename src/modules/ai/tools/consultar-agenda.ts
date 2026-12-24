@@ -8,6 +8,11 @@ import { defineTool, type Tool } from "./tool.js";
 
 const isDateOnly = (text: string) => /^\d{4}-\d{2}-\d{2}$/.test(text.trim());
 
+const TOO_LATE =
+  "A reunião que o cliente já tem está fora do prazo e não pode mais ser remarcada nem cancelada por aqui. " +
+  "Se ele quer mudar essa reunião, não ofereça horários nem pergunte o dia: chame chamar_humano agora. " +
+  "Estes horários só servem para marcar outra reunião, além da que ele já tem.";
+
 /** Os dois horários livres mais próximos do pedido, do mais perto ao mais longe. */
 function nearest(slots: Interval[], wanted: number): Date[] {
   const distance = (slot: Interval) => Math.abs(slot.start.getTime() - wanted);
@@ -45,13 +50,17 @@ export function consultarAgenda(booking: BookingService, offered: OfferedSlots, 
         days.set(day, [...(days.get(day) ?? []), start.toFormat("HH:mm")]);
       }
       // O modelo tende a oferecer só o primeiro dia da lista, ou o mesmo dia de quem quer mudar de dia.
-      const taken = (await booking.upcomingStarts(contact.id)).map((s) => DateTime.fromJSDate(s, { zone: timezone }).toISODate());
+      const upcoming = await booking.upcomingStarts(contact.id);
+      const taken = upcoming.map((s) => DateTime.fromJSDate(s, { zone: timezone }).toISODate());
       const suggestions = [...days]
         .filter(([day]) => !taken.includes(day.slice(0, 10)))
         .slice(0, 3)
         .map(([day, times]) => `${day} ${times[0]}`);
       const wanted = horario_pedido ? parseLocal(horario_pedido, timezone)?.toMillis() : undefined;
+      // Só com a marca no prompt, o modelo ainda oferecia horários a quem não pode mais mudar a reunião.
+      const tooLate = upcoming.length > 0 && !upcoming.some((startsAt) => booking.canChange({ startsAt }));
       return {
+        ...(tooLate && { aviso: TOO_LATE }),
         ...(wanted !== undefined && {
           horario_pedido_disponivel: slots.some((s) => s.start.getTime() === wanted),
           mais_proximos_do_pedido: nearest(slots, wanted).map((start) =>

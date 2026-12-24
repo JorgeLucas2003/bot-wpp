@@ -404,6 +404,26 @@ test("a IA vê quais reuniões já passaram do prazo de mudança", async () => {
   }
 });
 
+test("ao consultar a agenda, a IA é avisada se a reunião do cliente passou do prazo", async () => {
+  const meeting = await scheduled();
+  const day = local(meeting.startsAt).slice(0, 10);
+  let result: any;
+  bot.gemini.brain = (r) => {
+    if (!lastResult(r)) return use("consultar_agenda", { data_inicio: day, data_fim: day });
+    result = lastResult(r)!.response;
+    return say("ok");
+  };
+  await send("quero mudar para outro dia");
+  assert.equal(result.aviso, undefined);
+  bot.env.CHANGE_NOTICE_MINUTES = (meeting.startsAt.getTime() - Date.now()) / 60_000 + 1;
+  try {
+    await send("quero mudar para outro dia");
+  } finally {
+    bot.env.CHANGE_NOTICE_MINUTES = 30;
+  }
+  assert.match(result.aviso, /chame chamar_humano/);
+});
+
 test("a IA registra a presença dita de outro jeito, e passa a vê-la", async () => {
   const meeting = await scheduled();
   bot.gemini.brain = (r) => (lastResult(r) ? say("Confirmada! Sem problema com o atraso.") : use("confirmar_presenca", { reuniao: local(meeting.startsAt) }));
