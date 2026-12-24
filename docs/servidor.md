@@ -23,12 +23,19 @@ Entre no servidor por SSH e rode:
 
 ```bash
 sudo apt update && sudo apt install -y docker.io docker-compose-v2 git openssl unattended-upgrades
-sudo ufw allow OpenSSH && sudo ufw enable
 sudo git clone https://github.com/JorgeLucas2003/bot-wpp /opt/bot-wpp
 sudo ln -s /opt/bot-wpp/servidor/bot /usr/local/bin/bot
 ```
 
-O `ufw` deixa só o SSH acessível de fora. Entre no servidor com chave SSH, e não com senha.
+Ou deixe o servidor se preparar sozinho: ao criar a máquina, cole o conteúdo de [`servidor/nuvem.yaml`](../servidor/nuvem.yaml) no campo de inicialização do provedor. Leva uns 10 minutos, e `cloud-init status` mostra quando terminou.
+
+Entre no servidor com chave SSH, e não com senha. No firewall do provedor, deixe aberta só a porta 22. **Na Oracle Cloud, não use o `ufw`:** segundo a [documentação dela](https://docs.oracle.com/en-us/iaas/Content/Compute/known-issues.htm#ufw), a máquina pode não ligar mais.
+
+### Na Oracle Cloud gratuita
+
+- Fique em uma máquina **VM.Standard.A1.Flex** com a imagem **Ubuntu 24.04** (a comum, não a "Minimal"). O limite gratuito é de 2 processadores e 12 GB somados, só na região principal da conta, que não pode ser trocada depois.
+- Para um escritório, use **1 processador e 2 GB**. A Oracle pode retirar máquinas ociosas, e [uma das condições](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) é usar menos de 20% da memória. Em uma máquina maior, o bot ficaria abaixo disso.
+- O risco não some: não há garantia de serviço no plano gratuito. Mantenha uma cópia da pasta do escritório fora de lá.
 
 ## 2. Criar um escritório
 

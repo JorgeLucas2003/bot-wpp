@@ -1,0 +1,25 @@
+#cloud-config
+# Prepara sozinho um servidor Ubuntu 24.04 na primeira vez que ele liga.
+# Cole em "Initialization script" (Oracle) ou "User data" (outros provedores).
+# Não tem senhas: pode ser usado por qualquer um.
+timezone: America/Recife
+package_update: true
+package_upgrade: true
+packages: [docker.io, docker-compose-v2, git, openssl, unattended-upgrades]
+# Folga para montar o bot em máquinas de pouca memória.
+swap:
+  filename: /swapfile
+  size: 2147483648
+  maxsize: 2147483648
+ssh_pwauth: false
+write_files:
+  # Correções de segurança que pedem reinício são aplicadas de madrugada; o bot volta sozinho.
+  - path: /etc/apt/apt.conf.d/52reinicio-automatico
+    content: |
+      Unattended-Upgrade::Automatic-Reboot "true";
+      Unattended-Upgrade::Automatic-Reboot-Time "04:30";
+runcmd:
+  - systemctl enable --now docker
+  - git clone https://github.com/JorgeLucas2003/bot-wpp /opt/bot-wpp
+  - ln -sf /opt/bot-wpp/servidor/bot /usr/local/bin/bot
+  - docker build -t bot-wpp -f /opt/bot-wpp/servidor/Dockerfile /opt/bot-wpp
