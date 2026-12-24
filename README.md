@@ -42,7 +42,7 @@ Node.js, TypeScript, Fastify, Prisma com SQLite, Gemini (function calling), Goog
 
 ## Estado do projeto
 
-Projeto de estudo, com um escritório fictício em `negocio.md`. Os testes automáticos simulam o WhatsApp, a agenda e a IA. A conversa também foi testada com o Gemini e com um número de WhatsApp reais. A ligação com uma agenda do Google real está implementada, mas ainda não foi testada.
+Projeto de estudo, com um escritório fictício em `negocio.md`. Os testes automáticos simulam o WhatsApp, a agenda e a IA. O atendimento e a marcação de reuniões também foram testados de ponta a ponta com WhatsApp, Gemini e Google Calendar reais. Os lembretes foram testados só em simulação.
 
 | Pasta | O que tem |
 |---|---|
