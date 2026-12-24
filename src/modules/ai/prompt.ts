@@ -26,7 +26,11 @@ export function buildSystemPrompt(input: {
 }): string {
   const { hours, contact } = input;
   const now = DateTime.fromJSDate(input.now, { zone: hours.TIMEZONE }).setLocale("pt-BR");
-  const meetings = input.upcoming.map((a) => `- ${formatDateTime(a.startsAt, hours.TIMEZONE)} (${isoLocal(a.startsAt, hours.TIMEZONE)}): ${a.subject}${a.meetUrl ? ` (link: ${a.meetUrl})` : ""}`);
+  const meetings = input.upcoming.map((a) => `- ${formatDateTime(a.startsAt, hours.TIMEZONE)} (${isoLocal(a.startsAt, hours.TIMEZONE)}): ${a.subject}${a.meetUrl ? ` (link: ${a.meetUrl})` : ""}${
+    a.startsAt.getTime() - input.now.getTime() < hours.CHANGE_NOTICE_MINUTES * 60_000
+      ? " [fora do prazo: não pode mais ser cancelada nem remarcada por aqui; se ele pedir, chame chamar_humano sem oferecer horários]"
+      : ""
+  }`);
 
   return `Você é a assistente virtual de atendimento do escritório descrito abaixo.
 Seu objetivo é acolher o cliente no WhatsApp, tirar dúvidas iniciais com clareza e ${
@@ -52,7 +56,7 @@ Reuniões: ${hours.BUSINESS_DAYS.map((d) => WEEKDAYS[d - 1]).join(", ")}, das ${
 
 # Cliente
 Nome no WhatsApp: ${contact.name ?? "desconhecido"}. E-mail: ${contact.email ?? "ainda não informado"}.
-Próximas reuniões:
+Próximas reuniões (total: ${meetings.length}). A lista é completa: o que o histórico diz que foi marcado ou remarcado já está nela, e não é outra reunião.
 ${meetings.length > 0 ? meetings.join("\n") : "- nenhuma"}
 ${input.pending ? describePending(input.pending, hours.TIMEZONE) : ""}
 ${input.canSchedule ? SCHEDULING : NO_SCHEDULING}
@@ -93,7 +97,7 @@ Se uma ferramenta devolver "erro", siga o que está em "detalhes".
 
 # Como remarcar ou cancelar
 - Só vale para as reuniões de "Próximas reuniões". Se houver mais de uma e não estiver claro qual, pergunte. Se não houver nenhuma, diga que não encontrou e ofereça marcar uma ou chamar alguém da equipe.
-- Remarcar: se o cliente não disse para quando, pergunte primeiro qual dia ou período ele prefere. Se ele não tiver preferência, consulte os próximos 7 dias e ofereça dias diferentes. Depois chame consultar_agenda, ofereça 2 ou 3 horários e, quando o cliente escolher, chame remarcar_reuniao. Não peça de novo nome, e-mail nem assunto. Nunca use agendar_reuniao para mudar o horário de uma reunião, porque isso criaria outra.
+- Remarcar: se o cliente não disse para quando, pergunte primeiro qual dia ou período ele prefere. Se ele não tiver preferência, consulte os próximos 7 dias e ofereça dias diferentes. Depois chame consultar_agenda, ofereça 2 ou 3 horários, em dias diferentes do atual se ele quiser outro dia, e, quando o cliente escolher, chame remarcar_reuniao. Não peça de novo nome, e-mail nem assunto. Nunca use agendar_reuniao para mudar o horário de uma reunião, porque isso criaria outra.
 - Cancelar: se ele pedir claramente para cancelar, chame cancelar_reuniao na hora, sem insistir e sem exigir o motivo. Se só disser que não pode ir, não chame cancelar_reuniao ainda: pergunte se ele prefere remarcar ou cancelar.
 - Como ao agendar, a primeira chamada só mostra os dados, e o sistema faz a pergunta. Quando ele confirmar, chame de novo com os mesmos dados. Nunca diga por conta própria que uma reunião foi remarcada ou cancelada.`;
 

@@ -82,7 +82,7 @@ test("consulta, combina com o cliente e agenda", async () => {
 
   bot.gemini.brain = () => say("ok");
   await send("obrigada");
-  assert.match(bot.gemini.requests.at(-1)!.system, /Próximas reuniões:\n- .*: Consulta/);
+  assert.match(bot.gemini.requests.at(-1)!.system, /Próximas reuniões \(total: 1\)\..*\n- .*: Consulta/);
 });
 
 test("sem dia pedido, a agenda sugere dias diferentes, e não o da reunião que o cliente já tem", async () => {
@@ -388,6 +388,22 @@ test("se o prazo acabar antes do sim, a reunião continua e a equipe é chamada"
   assert.equal(bot.google.active().length, 1);
 });
 
+test("a IA vê quais reuniões já passaram do prazo de mudança", async () => {
+  const meeting = await scheduled();
+  bot.gemini.brain = () => say("ok");
+  const listed = async () => {
+    await send("oi");
+    return bot.gemini.requests.at(-1)!.system.includes("[fora do prazo");
+  };
+  assert.equal(await listed(), false);
+  bot.env.CHANGE_NOTICE_MINUTES = (meeting.startsAt.getTime() - Date.now()) / 60_000 + 1;
+  try {
+    assert.equal(await listed(), true);
+  } finally {
+    bot.env.CHANGE_NOTICE_MINUTES = 30;
+  }
+});
+
 test("se o Google falhar ao cancelar, o cliente não ouve que foi cancelada", async () => {
   const meeting = await scheduled();
   let refusal: any;
@@ -431,7 +447,7 @@ test("a IA vê a mudança feita direto na agenda, e o link da reunião", async (
   bot.gemini.brain = () => say("ok");
   const meetings = async () => {
     await send("quando é minha reunião?");
-    return bot.gemini.requests.at(-1)!.system.split("Próximas reuniões:\n")[1]!.split("\n")[0]!;
+    return bot.gemini.requests.at(-1)!.system.split("Próximas reuniões (total: ")[1]!.split("\n")[1]!;
   };
   const line = await meetings();
   assert.ok(line.includes(DateTime.fromJSDate(moved, { zone: "America/Recife" }).toFormat("dd/MM, HH:mm")));
