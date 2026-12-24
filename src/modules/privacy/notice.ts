@@ -1,7 +1,7 @@
 import type { Env } from "../../config/env.js";
 
 export const DEFAULT_PRIVACY_NOTICE =
-  "_Sou uma assistente virtual e uso a inteligência artificial do Google, que processa suas mensagens e áudios. " +
+  "_Sou uma assistente virtual e uso a inteligência artificial do Google, que processa suas mensagens, áudios, imagens e documentos. " +
   "Guardamos esta conversa e os dados que você informar para atender você e marcar reuniões{prazo}. Para pedir a exclusão dos seus dados, é só escrever aqui._";
 
 /** O texto que o cliente recebe, uma vez só, junto da primeira resposta. Vazio: sem aviso. */

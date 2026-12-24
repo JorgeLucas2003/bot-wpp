@@ -41,14 +41,19 @@ export class GeminiClient {
     return candidate.content;
   }
 
-  async transcribe({ base64, mimetype }: Media): Promise<string> {
+  transcribe(audio: Media): Promise<string> {
+    return this.ask(audio, TRANSCRIBE_PROMPT);
+  }
+
+  /** Uma pergunta sobre um arquivo, fora da conversa e sem ferramentas. */
+  async ask({ base64, mimetype }: Media, prompt: string): Promise<string> {
     const response = await this.ai.models.generateContent({
       model: this.config.GEMINI_TRANSCRIBE_MODEL,
       contents: [
         {
           role: "user",
           // O WhatsApp manda "audio/ogg; codecs=opus"; o Gemini espera só "audio/ogg".
-          parts: [{ inlineData: { data: base64, mimeType: mimetype.split(";")[0]! } }, { text: TRANSCRIBE_PROMPT }],
+          parts: [{ inlineData: { data: base64, mimeType: mimetype.split(";")[0]! } }, { text: prompt }],
         },
       ],
     });

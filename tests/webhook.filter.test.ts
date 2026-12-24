@@ -62,6 +62,29 @@ test("reconhece áudio, mídia, legenda e mensagem temporária", () => {
   });
 });
 
+test("só manda para a leitura fotos e PDFs de tamanho razoável, e nunca o que é de visualização única", () => {
+  const media = (message: Record<string, unknown>) => {
+    const result = filterWebhook(upsert({ message }), "escritorio");
+    return "message" in result ? result.message.media?.kind : undefined;
+  };
+  const MB = 1024 * 1024;
+  const pdf = { mimetype: "application/pdf", fileLength: String(MB), pageCount: 3 };
+  assert.equal(media({ audioMessage: {} }), "audio");
+  assert.equal(media({ imageMessage: { mimetype: "image/jpeg", fileLength: { low: MB, high: 0, unsigned: true } } }), "file");
+  assert.equal(media({ documentMessage: pdf }), "file");
+  assert.equal(media({ documentWithCaptionMessage: { message: { documentMessage: pdf } } }), "file");
+  assert.equal(media({ ephemeralMessage: { message: { imageMessage: {} } } }), "file");
+  assert.equal(media({ documentMessage: { ...pdf, fileLength: String(11 * MB) } }), undefined);
+  assert.equal(media({ documentMessage: { ...pdf, fileLength: { low: 0, high: 1, unsigned: true } } }), undefined);
+  assert.equal(media({ documentMessage: { ...pdf, pageCount: 500 } }), undefined);
+  assert.equal(media({ documentMessage: { ...pdf, mimetype: "application/msword" } }), undefined);
+  assert.equal(media({ viewOnceMessageV2: { message: { imageMessage: {} } } }), undefined);
+  assert.equal(media({ ephemeralMessage: { message: { viewOnceMessage: { message: { imageMessage: {} } } } } }), undefined);
+  assert.equal(media({ imageMessage: { viewOnce: true } }), undefined);
+  assert.equal(media({ stickerMessage: {} }), undefined);
+  assert.equal(media({ videoMessage: {} }), undefined);
+});
+
 test("compara celular brasileiro com e sem o nono dígito", () => {
   assert.ok(samePhone("5581999998888", "558199998888"));
   assert.ok(!samePhone("5581999998888", "5581999998889"));

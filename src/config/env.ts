@@ -60,6 +60,9 @@ const schema = z
     GEMINI_MODEL: z.string().min(1).default("gemini-3.5-flash-lite"),
     GEMINI_TRANSCRIBE_MODEL: z.string().min(1).default("gemini-3.5-flash-lite"),
 
+    // Imagens e PDFs que o cliente manda são resumidos pela IA. false: o bot pede para escrever.
+    READ_FILES: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),
+
     TIMEZONE: z.string().default("America/Recife").refine((zone) => IANAZone.isValidZone(zone), "fuso desconhecido"),
     BUSINESS_START: clock.default("09:00"),
     BUSINESS_END: clock.default("18:00"),

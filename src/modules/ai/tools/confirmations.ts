@@ -99,8 +99,12 @@ const OPPOSITE: Record<Question, RegExp> = {
 
 const FILLERS = /\b(eu|quero|por favor|pfv?|a|o|essa|esta|reuniao|horario)\b/g;
 
+// O resumo é da IA, não do cliente: um "sim" escrito numa foto não confirma nada.
+const FILE = /\[(imagem|documento)\b/i;
+
 /** Só vale o que é claramente um "sim": perguntar uma vez a mais incomoda menos que errar na agenda. */
 export function isClearYes(text: string, kind: Question = "agendar"): boolean {
+  if (FILE.test(text)) return false;
   const plain = text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
   const repeats = REPEATS[kind];
   const rest = repeats ? plain.replace(repeats, " ") : plain;

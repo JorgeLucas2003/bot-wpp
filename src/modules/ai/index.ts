@@ -2,13 +2,14 @@ import type { Env } from "../../config/env.js";
 import type { Db } from "../../db/client.js";
 import type { Logger } from "../../lib/logger.js";
 import type { BookingService } from "../calendar/booking.service.js";
-import type { Transcribe } from "../conversation/conversation.service.js";
+import type { ReadMedia } from "../conversation/conversation.service.js";
 import type { BuildReply } from "../conversation/reply.js";
 import type { EvolutionClient } from "../whatsapp/evolution.client.js";
 import { privacyNotice } from "../privacy/notice.js";
 import { createAdminAlert, type AdminAlert } from "./admin-alert.js";
 import { Agent } from "./agent.js";
 import type { Attendance } from "../reminders/attendance.js";
+import { readFile } from "./file-reader.js";
 import type { GeminiClient } from "./gemini.client.js";
 import { agendarReuniao } from "./tools/agendar-reuniao.js";
 import { cancelarReuniao, remarcarReuniao } from "./tools/mudar-reuniao.js";
@@ -20,7 +21,7 @@ import { OfferedSlots } from "./tools/offered-slots.js";
 
 interface Ai {
   buildReply: BuildReply;
-  transcribe: Transcribe;
+  readMedia: ReadMedia;
   alertAdmin: AdminAlert;
 }
 
@@ -58,6 +59,9 @@ export function createAi(deps: {
   return {
     alertAdmin,
     buildReply: new Agent(db, gemini, tools, confirmations, booking, alertAdmin, env, businessInfo, privacyNotice(env), log).reply,
-    transcribe: async (audio) => gemini.transcribe(await evolution.downloadMedia(audio)),
+    readMedia: async ({ kind, source }) => {
+      const media = await evolution.downloadMedia(source);
+      return kind === "audio" ? gemini.transcribe(media) : readFile(gemini, media);
+    },
   };
 }

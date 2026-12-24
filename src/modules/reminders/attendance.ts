@@ -28,12 +28,15 @@ export class Attendance {
     return start ? this.confirm(contact, start) : null;
   }
 
-  /** Registra a presença e devolve o que dizer ao cliente, ou null se a reunião não está mais nesse horário. */
-  async confirm(contact: Contact, start: Date): Promise<string | null> {
+  /**
+   * Registra a presença e devolve o que dizer ao cliente, ou null se a reunião não está mais nesse horário.
+   * `message` vai no aviso à equipe: o cliente pode ter dito mais que "sim", como que vai atrasar.
+   */
+  async confirm(contact: Contact, start: Date, message?: string): Promise<string | null> {
     const result = await this.booking.confirmAttendance(contact.id, start);
     if (!result) return null;
     const { appointment, alreadyConfirmed } = result;
-    if (!alreadyConfirmed) await this.notifyTeam(contact, appointment);
+    if (!alreadyConfirmed) await this.notifyTeam(contact, appointment, message);
     return (
       `Presença confirmada! ✅\n\n*Quando:* ${formatDateTime(appointment.startsAt, this.config.TIMEZONE)}\n` +
       `${appointment.meetUrl ? `*Link do Google Meet:* ${appointment.meetUrl}\n` : ""}\nAté lá!`
@@ -41,8 +44,8 @@ export class Attendance {
   }
 
   /** A presença já foi registrada: se o aviso não sair, o cliente não precisa saber. */
-  private async notifyTeam(contact: Contact, { subject, startsAt }: Appointment): Promise<void> {
-    const details = `Assunto: ${subject}\nQuando: ${formatDateTime(startsAt, this.config.TIMEZONE)}`;
+  private async notifyTeam(contact: Contact, { subject, startsAt }: Appointment, message?: string): Promise<void> {
+    const details = `Assunto: ${subject}\nQuando: ${formatDateTime(startsAt, this.config.TIMEZONE)}${message ? `\nEle escreveu: ${message}` : ""}`;
     await this.alertAdmin?.("✅ *Cliente confirmou a presença*", contact, details).catch((err) =>
       this.log.error({ err }, "não consegui avisar o administrador"),
     );

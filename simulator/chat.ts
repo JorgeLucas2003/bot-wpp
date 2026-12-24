@@ -3,7 +3,8 @@
 // então nada é enviado a ninguém e nenhum evento real é criado.
 // Com DETALHES=1 no ambiente, mostra também as ferramentas que a IA usou.
 // Com SEM_AGENDA=1, a IA atende como se a agenda ainda não estivesse conectada.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { extname } from "node:path";
 import { createInterface } from "node:readline";
 import { loadBusinessInfo } from "../src/modules/ai/prompt.js";
 import { ADMIN, createHarness } from "./harness.js";
@@ -25,6 +26,31 @@ const bot = await createHarness(
 );
 const jid = "5581900000001@s.whatsapp.net";
 
+const TYPES: Record<string, string> = {
+  ".pdf": "application/pdf",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+};
+
+/** Manda um arquivo do computador, como o cliente mandaria pelo WhatsApp. */
+async function sendFile(path: string): Promise<boolean> {
+  const mimetype = TYPES[extname(path).toLowerCase()];
+  if (!mimetype || !existsSync(path)) {
+    console.log("\nUse o caminho de um PDF, JPG, PNG ou WEBP que exista.");
+    return false;
+  }
+  const file = readFileSync(path);
+  bot.evolution.media = { base64: file.toString("base64"), mimetype };
+  const kind = mimetype === "application/pdf" ? "documentMessage" : "imageMessage";
+  await bot.post(upsert({ jid, name: "Cliente", message: { [kind]: { mimetype, fileLength: String(file.length) } } }));
+  await bot.conversation.idle();
+  const saved = await bot.db.message.findFirst({ where: { type: "OTHER" }, orderBy: { createdAt: "desc" } });
+  console.log(`\n(gravado na conversa: ${saved?.content})`);
+  return true;
+}
+
 /** Roda o job de lembretes como se faltassem 24 horas para a reunião ou, se ela é para já, 2 horas. */
 async function remind(): Promise<void> {
   const next = await bot.db.appointment.findFirst({ where: { status: "CONFIRMED" }, orderBy: { startsAt: "asc" } });
@@ -34,7 +60,7 @@ async function remind(): Promise<void> {
   }
 }
 
-console.log('Você é o cliente. Escreva e tecle Enter. Para receber o lembrete da próxima reunião, escreva "/lembrete". Para sair, escreva "sair".\n');
+console.log('Você é o cliente. Escreva e tecle Enter. Para receber o lembrete da próxima reunião, escreva "/lembrete". Para mandar uma foto ou um PDF, escreva "/arquivo" e o caminho. Para sair, escreva "sair".\n');
 const input = createInterface({ input: process.stdin, output: process.stdout, prompt: "Você: " });
 input.prompt();
 
@@ -43,12 +69,14 @@ for await (const line of input) {
   if (text === "sair") break;
   if (text) {
     const before = bot.evolution.sent.length;
+    let delivered = true;
     if (text === "/lembrete") await remind();
+    else if (text.startsWith("/arquivo ")) delivered = await sendFile(text.slice(9).trim().replace(/^"|"$/g, ""));
     else await bot.post(upsert({ jid, name: "Cliente", text }));
     await bot.conversation.idle();
     const sent = bot.evolution.sent.slice(before);
     for (const m of sent) console.log(`\n${m.number === ADMIN ? "→ Alerta para o administrador" : "Bot"}: ${m.text}`);
-    if (sent.length === 0) {
+    if (sent.length === 0 && delivered) {
       const reason = text === "/lembrete" ? "não há lembrete para enviar" : "o bot está pausado: a conversa foi passada para uma pessoa";
       console.log(`\n(${reason})`);
     }
