@@ -94,7 +94,7 @@ export class RemindersJob {
  * Qual lembrete está vencido, se houver. Quem marcou já dentro do prazo não recebe aquele lembrete:
  * agendar para daqui a 5 horas e ser lembrado na mesma hora só atrapalha.
  */
-export function dueReminder(
+function dueReminder(
   a: Pick<Appointment, "startsAt" | "createdAt" | Marker>,
   now: Date,
 ): Marker | null {

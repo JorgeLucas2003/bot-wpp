@@ -10,7 +10,7 @@ const mediaSchema = z.object({ base64: z.string().min(1), mimetype: z.string().m
 
 export type Media = z.output<typeof mediaSchema>;
 
-export interface SentMessage {
+interface SentMessage {
   waMessageId: string;
   sentAt: Date;
 }

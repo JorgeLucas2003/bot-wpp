@@ -14,7 +14,7 @@ import { consultarAgenda } from "./tools/consultar-agenda.js";
 import { Confirmations } from "./tools/confirmations.js";
 import { OfferedSlots } from "./tools/offered-slots.js";
 
-export interface Ai {
+interface Ai {
   buildReply: BuildReply;
   transcribe: Transcribe;
   alertAdmin: AdminAlert;

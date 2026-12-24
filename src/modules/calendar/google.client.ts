@@ -14,7 +14,7 @@ type GoogleConfig = Pick<
   "GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET" | "GOOGLE_REFRESH_TOKEN" | "GOOGLE_CALENDAR_ID" | "TIMEZONE"
 >;
 
-export interface NewEvent extends Interval {
+interface NewEvent extends Interval {
   id: string;
   subject: string;
   attendeeName: string;

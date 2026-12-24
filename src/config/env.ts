@@ -27,7 +27,6 @@ const weekdays = z
   .regex(/^[1-7](,[1-7])*$/, "use números de 1 (segunda) a 7 (domingo), separados por vírgula")
   .transform((value) => value.split(",").map(Number));
 
-// Só o que os módulos já implementados usam. Os próximos acrescentam aqui.
 const schema = z
   .object({
     PORT: z.coerce.number().int().positive().default(3000),

@@ -18,7 +18,7 @@ export interface App {
   reminders: RemindersJob | null;
 }
 
-export interface AppDeps {
+interface AppDeps {
   env: Env;
   db: Db;
   log: Logger;

@@ -10,7 +10,7 @@ export interface GeminiRequest {
 }
 
 /** Um passo da IA: as partes da resposta, ou um número para simular um erro HTTP. */
-export type Brain = (request: GeminiRequest) => Part[] | number | Promise<Part[] | number>;
+type Brain = (request: GeminiRequest) => Part[] | number | Promise<Part[] | number>;
 
 export const say = (text: string): Part[] => [{ text }];
 let calls = 0;

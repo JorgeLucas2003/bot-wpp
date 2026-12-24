@@ -29,7 +29,7 @@ export type BookingRefusal =
 
 export type BookingRules = BusinessHours & Pick<Env, "MIN_NOTICE_HOURS" | "MAX_MEETINGS_PER_CLIENT">;
 
-export type BookingResult = { ok: true; appointment: Appointment } | { ok: false; reason: BookingRefusal };
+type BookingResult = { ok: true; appointment: Appointment } | { ok: false; reason: BookingRefusal };
 
 const slotKey = (start: Date) => start.toISOString();
 
