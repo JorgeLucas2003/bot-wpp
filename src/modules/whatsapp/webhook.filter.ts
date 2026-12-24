@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { MessageType } from "../../generated/prisma/client.js";
+import { MAX_FILE_BYTES } from "./evolution.client.js";
 
 const upsertSchema = z.object({
   event: z.literal("messages.upsert"),
@@ -16,6 +17,13 @@ const upsertSchema = z.object({
   }),
 });
 
+/** Um arquivo que a IA consegue ler. */
+export interface IncomingMedia {
+  kind: "audio" | "file";
+  /** O que a Evolution precisa para baixar o arquivo. */
+  source: unknown;
+}
+
 export interface IncomingMessage {
   waMessageId: string;
   phone: string;
@@ -24,8 +32,7 @@ export interface IncomingMessage {
   type: MessageType;
   content: string;
   sentAt: Date;
-  /** Só em áudio: o que a Evolution precisa para baixar o arquivo. */
-  audio?: unknown;
+  media?: IncomingMedia;
 }
 
 type FilterResult = { message: IncomingMessage } | { ignored: string };
@@ -47,6 +54,27 @@ type Content = Record<string, unknown>;
 
 function asContent(value: unknown): Content | null {
   return typeof value === "object" && value !== null ? (value as Content) : null;
+}
+
+const VIEW_ONCE = ["viewOnceMessage", "viewOnceMessageV2", "viewOnceMessageV2Extension"];
+const MAX_PAGES = 100;
+
+/** O tamanho vem como número, texto ou um inteiro de 64 bits partido em dois. */
+function fileSize(value: unknown): number {
+  const long = asContent(value);
+  return Number(long ? Number(long.high) * 2 ** 32 + (Number(long.low) >>> 0) : value) || 0;
+}
+
+/** Imagem ou PDF de tamanho razoável. O que é de visualização única o cliente não quis deixar guardado. */
+function isReadableFile(raw: Content): boolean {
+  const outer = asContent(asContent(raw.ephemeralMessage)?.message) ?? raw;
+  const { imageMessage, documentMessage } = unwrap(raw);
+  const image = asContent(imageMessage);
+  const document = asContent(documentMessage);
+  const file = image ?? document;
+  if (!file || VIEW_ONCE.some((key) => outer[key]) || file.viewOnce === true) return false;
+  if (document && !/^(application\/pdf|image\/)/.test(String(document.mimetype))) return false;
+  return fileSize(file.fileLength) <= MAX_FILE_BYTES && (Number(file.pageCount) || 0) <= MAX_PAGES;
 }
 
 /** Mensagens temporárias, de visualização única e com legenda vêm dentro de outro envelope. */
@@ -107,6 +135,7 @@ export function filterWebhook(body: unknown, instance: string): FilterResult {
 
   const content = data.message ? readContent(data.message) : null;
   if (!content) return { ignored: "sem conteúdo" };
+  const kind = content.type === "AUDIO" ? "audio" : content.type === "OTHER" && isReadableFile(data.message!) ? "file" : null;
 
   return {
     message: {
@@ -116,7 +145,7 @@ export function filterWebhook(body: unknown, instance: string): FilterResult {
       name: data.key.fromMe ? null : cleanName(data.pushName),
       ...content,
       sentAt: new Date(data.messageTimestamp * 1000),
-      ...(content.type === "AUDIO" && { audio: { key: data.key, message: unwrap(data.message!) } }),
+      ...(kind && { media: { kind, source: { key: data.key, message: unwrap(data.message!) } } }),
     },
   };
 }

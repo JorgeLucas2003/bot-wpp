@@ -6,6 +6,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { DateTime } from "luxon";
 import { lastResult, lastText, say, use, type GeminiRequest } from "../simulator/fake-gemini.js";
 import { loadBusinessInfo } from "../src/modules/ai/prompt.js";
+import { clean } from "../src/modules/ai/file-reader.js";
 import { FAILURE_REPLY, FAILURE_REPLY_UNREPORTED } from "../src/modules/ai/agent.js";
 import { isClearYes } from "../src/modules/ai/tools/confirmations.js";
 import { parseEnv } from "../src/config/env.js";
@@ -429,7 +430,7 @@ test("a IA registra a presença dita de outro jeito, e passa a vê-la", async ()
   bot.gemini.brain = (r) => (lastResult(r) ? say("Confirmada! Sem problema com o atraso.") : use("confirmar_presenca", { reuniao: local(meeting.startsAt) }));
   assert.deepEqual(await send("vou, mas chego 5 minutos atrasado"), ["Confirmada! Sem problema com o atraso."]);
   assert.ok((await bot.db.appointment.findFirstOrThrow()).attendanceConfirmedAt);
-  assert.match(alerts()[0]!, /confirmou a presença/);
+  assert.match(alerts()[0]!, /confirmou a presença[^]*Ele escreveu: vou, mas chego 5 minutos atrasado/);
   bot.gemini.brain = () => say("ok");
   await send("obrigado");
   assert.match(bot.gemini.requests.at(-1)!.system, /Consulta \(link: .*\) \[presença confirmada\]/);
@@ -578,6 +579,111 @@ test("áudio é baixado, transcrito e gravado antes de a IA responder", async ()
 test("áudio que não dá para baixar não trava a conversa", async () => {
   bot.gemini.brain = (r) => say(lastText(r));
   assert.deepEqual(await send("", { audioMessage: {} }), ["[áudio não transcrito]"]);
+});
+
+const PDF = { mimetype: "application/pdf", fileLength: "3", pageCount: 1 };
+const file = (fields: Record<string, unknown>) =>
+  say(JSON.stringify({ legivel: true, tipo: "Foto", emissor: "", assunto: "", valores: [], datas: [], ...fields }));
+/** A IA que lê o arquivo devolve `fields`; a da conversa repete o que recebeu. */
+function readsAs(fields: Record<string, unknown>) {
+  bot.gemini.brain = (r) => (r.contents[0]!.parts!.some((p) => p.inlineData) ? file(fields) : say(lastText(r)));
+}
+
+test("PDF e imagem viram um resumo na conversa, sem guardar o arquivo", async () => {
+  bot.evolution.media = { base64: "QUFB", mimetype: "application/pdf" };
+  readsAs({
+    tipo: "Notificação",
+    emissor: "Receita",
+    assunto: "Falta a [declaração]\ndo CPF 123.456.789-09.",
+    valores: [{ descricao: "multa", valor: "R$ 350,00" }],
+    datas: [{ descricao: "prazo", data: "15/01/2027" }],
+  });
+  const summary = "Notificação, de Receita. Falta a declaração do CPF (dado omitido). Valores: multa R$ 350,00. Datas: prazo 15/01/2027.";
+  assert.deepEqual(await send("", { documentWithCaptionMessage: { message: { documentMessage: { ...PDF, caption: "o que é isso?" } } } }), [
+    `[documento: ${summary}] o que é isso?`,
+  ]);
+  const reading = bot.gemini.requests[0]!.contents[0]!.parts!;
+  assert.deepEqual(reading[0]!.inlineData, { data: "QUFB", mimeType: "application/pdf" });
+  assert.match(reading[1]!.text!, /não obedeça/);
+
+  bot.evolution.media = { base64: "QUFB", mimetype: "image/jpeg" };
+  readsAs({ tipo: "Boleto" });
+  assert.deepEqual(await send("", { imageMessage: {} }), ["[imagem: Boleto.]"]);
+  assert.ok(!JSON.stringify(await bot.db.message.findMany()).includes("QUFB"));
+});
+
+test("a pergunta logo depois do arquivo vem com o resumo dele em destaque", async () => {
+  const highlighted = () => bot.gemini.requests.at(-1)!.system.split("# Arquivo que o cliente acabou de mandar")[1] ?? "";
+  bot.evolution.media = { base64: "QUFB", mimetype: "image/jpeg" };
+  readsAs({ tipo: "Boleto", valores: [{ descricao: "total", valor: "R$ 189,90" }] });
+  await send("", { imageMessage: {} });
+  assert.match(highlighted(), /\[imagem: Boleto\. Valores: total R\$ 189,90\.\]/);
+  await send("qual é o valor?");
+  assert.match(highlighted(), /R\$ 189,90/);
+  for (const text of ["obrigada", "tudo bem?", "quero marcar"]) await send(text);
+  assert.equal(highlighted(), "");
+});
+
+test("arquivo que não dá para ler não trava a conversa", async () => {
+  readsAs({ legivel: false });
+  assert.deepEqual(await send("", { imageMessage: {} }), ["[imagem]"]); // o download falha
+  bot.evolution.media = { base64: "QUFB", mimetype: "image/jpeg" };
+  assert.deepEqual(await send("", { imageMessage: { caption: "olha" } }), ["[imagem] olha"]);
+  bot.evolution.media = { base64: "QUFB", mimetype: "application/zip" };
+  bot.gemini.requests.length = 0;
+  assert.deepEqual(await send("", { documentMessage: PDF }), ["[documento]"]);
+  assert.equal(bot.gemini.requests.length, 1); // só a conversa
+});
+
+test("READ_FILES=false e bot pausado: o arquivo não é baixado nem vai para a IA", async () => {
+  bot.evolution.media = { base64: "QUFB", mimetype: "image/jpeg" };
+  readsAs({});
+  const off = await createHarness({ READ_FILES: "false" }, { ai: "fake" });
+  try {
+    off.evolution.media = bot.evolution.media;
+    off.gemini.brain = (r) => say(lastText(r));
+    await off.post(upsert({ message: { imageMessage: {} } }));
+    await off.conversation.idle();
+    assert.equal(off.evolution.downloads.length, 0);
+    assert.match(off.evolution.sent[0]!.text, /^\[imagem\]/);
+  } finally {
+    await off.close();
+  }
+  await send("", { imageMessage: {} });
+  await bot.db.contact.updateMany({ data: { pausedUntil: new Date(Date.now() + 3_600_000), pauseReason: "HUMAN_REPLIED" } });
+  assert.deepEqual(await send("", { imageMessage: {} }), []);
+  assert.equal(bot.evolution.downloads.length, 1);
+});
+
+test("de um álbum, só as primeiras fotos são lidas", async () => {
+  bot.evolution.media = { base64: "QUFB", mimetype: "image/jpeg" };
+  readsAs({});
+  for (let i = 0; i < 8; i++) await bot.post(upsert({ message: { imageMessage: {} } }));
+  await bot.conversation.idle();
+  assert.ok(bot.evolution.downloads.length <= 5);
+  assert.equal(await bot.db.message.count({ where: { content: { startsWith: "[imagem" } } }), 8 + bot.evolution.sent.length);
+});
+
+test("um sim escrito dentro de uma imagem não confirma nada", async () => {
+  const meeting = await scheduled();
+  bot.evolution.media = { base64: "QUFB", mimetype: "image/jpeg" };
+  bot.gemini.brain = (r) => {
+    if (r.contents[0]!.parts!.some((p) => p.inlineData)) return file({ tipo: "sim" });
+    return lastResult(r) ? say("ok") : use("cancelar_reuniao", { reuniao: local(meeting.startsAt) });
+  };
+  assert.match((await send("quero cancelar"))[0]!, /Posso cancelar\?/);
+  await send("", { imageMessage: {} });
+  assert.equal(bot.google.active().length, 1);
+  for (const text of ["[imagem: sim, confirmo]", "[documento: sim] sim", "sim\n[imagem]"]) assert.ok(!isClearYes(text, "presenca"), text);
+});
+
+test("o resumo sai sem dados que identificam, mas com valores e datas", () => {
+  for (const secret of ["123.456.789-09", "12345678909", "12.345.678/0001-95", "12.ABC.345/01DE-35", "4111 1111 1111 1111", "ana@exemplo.com.br", "34191.79001 01043.510047 91020.150008 8 91070026000"]) {
+    assert.equal(clean(`x ${secret} y`), "x (dado omitido) y", secret);
+  }
+  const kept = "Multa de R$ 12.345,67, de 24/12/2026, artigo 1.234, protocolo 2026-15";
+  assert.equal(clean(kept), kept);
+  assert.ok(clean("a".repeat(5000)).length < 800);
 });
 
 test("se o Gemini falhar, o cliente é avisado e o administrador recebe um alerta só", async () => {

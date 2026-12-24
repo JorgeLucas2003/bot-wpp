@@ -5,7 +5,7 @@ import { maskPhone, type Logger } from "../../lib/logger.js";
 import { addHours } from "../../lib/time.js";
 import { Debouncer } from "../whatsapp/debounce.js";
 import { EvolutionError, type EvolutionClient } from "../whatsapp/evolution.client.js";
-import type { IncomingMessage } from "../whatsapp/webhook.filter.js";
+import type { IncomingMedia, IncomingMessage } from "../whatsapp/webhook.filter.js";
 import { isPaused, pauseContact } from "./pause.service.js";
 import type { AdminAlert } from "../ai/admin-alert.js";
 import type { BuildReply } from "./reply.js";
@@ -17,12 +17,16 @@ const MAX_RETRY_SECONDS = 10 * 60;
 // Se o bot ficou fora do ar, não responde do nada a uma conversa de ontem.
 const MAX_REPLY_DELAY_HOURS = 12;
 
+// Um álbum inteiro gastaria o limite de pedidos da IA, e o cliente ficaria sem resposta.
+const MAX_FILES_PER_MINUTE = 5;
+
 /** Resposta pronta a uma pergunta que o próprio bot fez, ou null se a mensagem é outra coisa. */
 export type AnswerReminder = (contact: Contact, text: string, previous: string | null) => Promise<string | null>;
 
-export type Transcribe = (audio: unknown) => Promise<string>;
+/** O que foi dito no áudio, ou um resumo da imagem ou do PDF. Vazio se não deu para ler. */
+export type ReadMedia = (media: IncomingMedia) => Promise<string>;
 
-type ConversationConfig = Pick<Env, "AI_ENABLED" | "DEBOUNCE_SECONDS" | "SEND_RETRY_SECONDS" | "HISTORY_LIMIT" | "HUMAN_REPLY_PAUSE_HOURS"> & {
+type ConversationConfig = Pick<Env, "AI_ENABLED" | "READ_FILES" | "DEBOUNCE_SECONDS" | "SEND_RETRY_SECONDS" | "HISTORY_LIMIT" | "HUMAN_REPLY_PAUSE_HOURS"> & {
   /** Vai uma vez para cada cliente, no fim da primeira resposta. Vazio: não vai. */
   privacyNotice: string;
 };
@@ -42,7 +46,7 @@ export class ConversationService {
   private readonly sending = new Map<string, Promise<unknown>>();
   private readonly undelivered = new Map<string, Delivery>();
   private readonly lastPauseAlert = new Map<string, number>();
-  private readonly transcribing = new Map<string, Promise<void>>();
+  private readonly reading = new Map<string, Promise<void>>();
 
   constructor(
     private readonly db: Db,
@@ -50,7 +54,7 @@ export class ConversationService {
     private readonly buildReply: BuildReply,
     private readonly config: ConversationConfig,
     private readonly log: Logger,
-    private readonly ai?: { transcribe: Transcribe; alertAdmin: AdminAlert } | null,
+    private readonly ai?: { readMedia: ReadMedia; alertAdmin: AdminAlert } | null,
     private readonly answerReminder?: AnswerReminder | null,
   ) {
     this.debouncer = new Debouncer(config.DEBOUNCE_SECONDS * 1000, (id) => this.respond(id), log);
@@ -70,21 +74,33 @@ export class ConversationService {
     if (message.fromMe) return this.receiveFromPhone(contact, message);
 
     if (!(await this.save(contact.id, "CLIENT", message))) return;
-    if (message.audio && this.ai && this.config.AI_ENABLED && !isPaused(contact)) {
-      this.startTranscription(message.waMessageId, message.audio, this.ai.transcribe);
+    if (message.media && this.ai && this.config.AI_ENABLED && !isPaused(contact)) {
+      this.startReading(contact.id, message, message.media, this.ai.readMedia);
     }
     this.debouncer.schedule(contact.id);
   }
 
-  /** Corre em paralelo com o debounce. Se falhar, a IA vê "[áudio não transcrito]" e pede para escrever. */
-  private startTranscription(waMessageId: string, audio: unknown, transcribe: Transcribe): void {
-    const task = transcribe(audio)
-      .then(async (text) => {
-        if (text) await this.db.message.update({ where: { waMessageId }, data: { content: text } });
-      })
-      .catch((err) => this.log.error({ err }, "não consegui transcrever o áudio"))
-      .finally(() => this.transcribing.delete(waMessageId));
-    this.transcribing.set(waMessageId, task);
+  /** Corre em paralelo com o debounce. Se falhar, fica a marca "[imagem]" ou "[áudio não transcrito]", e a IA pede para escrever. */
+  private startReading(contactId: string, message: IncomingMessage, media: IncomingMedia, read: ReadMedia): void {
+    const { waMessageId, content } = message;
+    const task = (async () => {
+      if (media.kind === "file" && !(await this.canReadFile(contactId))) return;
+      const text = await read(media);
+      if (!text) return;
+      // "[imagem] legenda" vira "[imagem: resumo] legenda".
+      const updated = media.kind === "audio" ? text : content.replace("]", () => `: ${text}]`);
+      await this.db.message.update({ where: { waMessageId }, data: { content: updated } });
+    })()
+      .catch((err) => this.log.error({ err, kind: media.kind }, "não consegui ler o que o cliente mandou"))
+      .finally(() => this.reading.delete(waMessageId));
+    this.reading.set(waMessageId, task);
+  }
+
+  private async canReadFile(contactId: string): Promise<boolean> {
+    if (!this.config.READ_FILES) return false;
+    const since = new Date(Date.now() - 60_000);
+    const count = await this.db.message.count({ where: { contactId, role: "CLIENT", type: "OTHER", createdAt: { gte: since } } });
+    return count <= MAX_FILES_PER_MINUTE;
   }
 
   /** Mensagem enviada pelo número do escritório: foi o bot ou uma pessoa no celular? */
@@ -131,7 +147,7 @@ export class ConversationService {
 
   async stop(): Promise<void> {
     await this.debouncer.stop();
-    await Promise.all(this.transcribing.values());
+    await Promise.all(this.reading.values());
   }
 
   private async respond(contactId: string): Promise<void> {
@@ -148,9 +164,9 @@ export class ConversationService {
     let pending = await find();
     if (pending.length === 0) return;
 
-    const transcriptions = pending.flatMap((m) => this.transcribing.get(m.waMessageId) ?? []);
-    if (transcriptions.length > 0) {
-      await Promise.all(transcriptions);
+    const readings = pending.flatMap((m) => this.reading.get(m.waMessageId) ?? []);
+    if (readings.length > 0) {
+      await Promise.all(readings);
       pending = await find();
     }
 

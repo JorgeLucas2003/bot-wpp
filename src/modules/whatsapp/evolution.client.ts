@@ -10,6 +10,9 @@ const mediaSchema = z.object({ base64: z.string().min(1), mimetype: z.string().m
 
 export type Media = z.output<typeof mediaSchema>;
 
+/** Fotos do WhatsApp têm menos de 1 MB; o limite é para documentos. O Gemini aceita 20 MB por pedido, já em base64. */
+export const MAX_FILE_BYTES = 10 * 1024 * 1024;
+
 interface SentMessage {
   waMessageId: string;
   sentAt: Date;

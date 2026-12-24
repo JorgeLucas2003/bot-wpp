@@ -73,9 +73,9 @@ test("monta o aviso com o prazo e o endereço da política", () => {
   assert.equal(privacyNotice({ ...env, PRIVACY_NOTICE: "", PRIVACY_POLICY_URL: "https://exemplo.com/p" }), "");
 });
 
-test("o aviso padrão diz que a IA do Google processa mensagens e áudios", () => {
+test("o aviso padrão diz que a IA do Google processa também imagens e documentos", () => {
   const text = privacyNotice({ PRIVACY_NOTICE: DEFAULT_PRIVACY_NOTICE, PRIVACY_POLICY_URL: "", DATA_RETENTION_DAYS: 180 });
-  assert.match(text, /Google, que processa suas mensagens e áudios/);
+  assert.match(text, /Google, que processa suas mensagens, áudios, imagens e documentos/);
   assert.match(text, /por até 180 dias\. Para pedir a exclusão/);
 });
 

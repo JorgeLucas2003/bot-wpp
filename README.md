@@ -6,7 +6,7 @@ Assistente virtual que atende os clientes de um escritório pelo WhatsApp, tira 
 
 Em um escritório pequeno, responder mensagens e combinar horários toma tempo, e cliente que espera demais desiste. O bot cuida dessa parte repetitiva e passa a conversa para uma pessoa quando é preciso:
 
-- **Atende a qualquer hora**, em português, por texto ou áudio.
+- **Atende a qualquer hora**, em português, por texto ou áudio, e entende fotos e PDFs que o cliente mandar.
 - **Marca reuniões** de 45 minutos em horário comercial, com link do Google Meet e convite por e-mail.
 - **Remarca e cancela** quando o cliente pede: a agenda muda, o convidado recebe o aviso por e-mail e a equipe fica sabendo.
 - **Lembra o cliente** 24 horas e 2 horas antes e pergunta se ele vem. Quem confirma fica em verde na agenda, e a equipe recebe um aviso.
@@ -47,7 +47,7 @@ Node.js, TypeScript, Fastify, Prisma com SQLite, Gemini (function calling), Goog
 
 ## Estado do projeto
 
-Projeto de estudo, com um escritório fictício em `negocio.md`. Os testes automáticos simulam o WhatsApp, a agenda e a IA. O atendimento, a marcação de reuniões e o lembrete de 2 horas também foram testados de ponta a ponta com WhatsApp, Gemini e Google Calendar reais. O lembrete de 24 horas, a remarcação, o cancelamento e a confirmação de presença foram testados só em simulação.
+Projeto de estudo, com um escritório fictício em `negocio.md`. Os testes automáticos simulam o WhatsApp, a agenda e a IA. O atendimento, a marcação de reuniões e o lembrete de 2 horas também foram testados de ponta a ponta com WhatsApp, Gemini e Google Calendar reais. O lembrete de 24 horas, a remarcação, o cancelamento, a confirmação de presença e a leitura de fotos e PDFs foram testados só em simulação.
 
 | Pasta | O que tem |
 |---|---|
@@ -120,7 +120,7 @@ O primeiro mostra uma conversa e agendamentos passo a passo e termina com "Tudo 
 npm run conversar
 ```
 
-Você faz o papel do cliente no terminal. A IA é a de verdade, mas o WhatsApp e a agenda são simulados: nada é enviado a ninguém. Experimente pedir um horário, remarcar, cancelar, pedir um domingo, mandar um e-mail errado e pedir para falar com uma pessoa. Escreva `/lembrete` para receber na hora o lembrete da reunião marcada.
+Você faz o papel do cliente no terminal. A IA é a de verdade, mas o WhatsApp e a agenda são simulados: nada é enviado a ninguém. Experimente pedir um horário, remarcar, cancelar, pedir um domingo, mandar um e-mail errado e pedir para falar com uma pessoa. Escreva `/lembrete` para receber na hora o lembrete da reunião marcada, ou `/arquivo` e o caminho de uma foto ou PDF para mandá-lo à IA. Há dois exemplos fictícios em `simulator/exemplos`.
 
 O modelo padrão é o `gemini-3.5-flash-lite`. O `gemini-3.8-flash` escreve um pouco melhor, mas no plano gratuito levou de 16 a 94 segundos por resposta e só aceitou 20 pedidos por dia. Para trocar, mude `GEMINI_MODEL` no `.env`.
 
@@ -149,6 +149,7 @@ Abra <http://localhost:8080/manager>, entre com a sua `EVOLUTION_API_KEY`, abra 
 |---|---|
 | Do número cliente, mande 3 mensagens seguidas | Uns 6 segundos depois da última, chega **uma** resposta com as 3 |
 | Mande um áudio | Com a IA ligada, ela responde ao que foi dito |
+| Mande uma foto ou um PDF de até 10 MB | Ela diz o que recebeu e segue o atendimento. O arquivo não é guardado, só um resumo |
 | Do celular do bot, responda ao cliente à mão | O terminal mostra "humano respondeu; bot pausado" |
 | Do cliente, mande outra mensagem | O bot fica quieto por 2 horas |
 | Mande mensagem de um número fora de `ALLOWED_PHONES`, ou em um grupo | Nada acontece e nada é gravado |
