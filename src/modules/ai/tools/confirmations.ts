@@ -76,25 +76,31 @@ const YES =
 const DOUBT =
   /[?\d]|\b(nao|n|nem|nunca|mas|so que|porem|espera\w*|espere|pera|perai|calma|depois|ainda|talvez|acho|troca\w*|troque|muda\w*|mude|altera\w*|altere|corrig\w*|corrija|outr[oa]s?|cancel\w*|desist\w*|errad[oa]s?|erro|antes|deixa|melhor|prefiro|se|quando)\b/;
 
+/** O que o cliente está respondendo. A presença é perguntada pelo lembrete. */
+type Question = Request["kind"] | "presenca";
+
 // Repetir o próprio pedido não é dúvida: "pode cancelar" confirma um cancelamento, mas não uma reunião nova.
-const REPEATS: Record<Request["kind"], RegExp | null> = {
+const REPEATS: Record<Question, RegExp | null> = {
   agendar: null,
   remarcar: /\b(remarc\w*|remarque|mudar?|muda|mude|trocar|alterar)\b/g,
   cancelar: /\b(cancel\w*|desmarc\w*|desmarque)\b/g,
+  presenca: /\b(confirm\w*|vou|irei|estarei|compare\w*|presente|presenca|la|ai)\b/g,
 };
 // O contrário do que foi perguntado. "Pode manter" e "pode remarcar" não podem cancelar nada.
-const OPPOSITE: Record<Request["kind"], RegExp> = {
+const OPPOSITE: Record<Question, RegExp> = {
   agendar: /\b(remarc\w*|remarque|desmarc\w*|desmarque)\b/,
   remarcar: /\b(mant\w*|desmarc\w*|desmarque|continua\w*)\b/,
   // A pergunta também oferece outro dia: "pode ser" e "sim, terça" podem ser a resposta a essa parte.
   cancelar:
     /\b(mant\w*|remarc\w*|remarque|marc\w*|marque|(re)?agend\w*|continua\w*|vou|vamos|irei|bora|adi\w*|transf\w*|pass\w*|pode ser|segunda|terca|quarta|quinta|sexta|sabado|domingo|amanha|semana|mes|dia|data|horario|manha|tarde)\b/,
+  // Uma pergunta ou um atraso junto do "sim" fica para a IA ler.
+  presenca: /\b(remarc\w*|remarque|desmarc\w*|desmarque|reagend\w*|adi\w*|transf\w*|atras\w*|tent\w*|quem|qual|onde|como|link|endereco)\b/,
 };
 
 const FILLERS = /\b(eu|quero|por favor|pfv?|a|o|essa|esta|reuniao|horario)\b/g;
 
 /** Só vale o que é claramente um "sim": perguntar uma vez a mais incomoda menos que errar na agenda. */
-export function isClearYes(text: string, kind: Request["kind"] = "agendar"): boolean {
+export function isClearYes(text: string, kind: Question = "agendar"): boolean {
   const plain = text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
   const repeats = REPEATS[kind];
   const rest = repeats ? plain.replace(repeats, " ") : plain;

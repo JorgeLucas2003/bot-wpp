@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import type { Appointment } from "../src/generated/prisma/client.js";
-import { CLIENT, createHarness, upsert, type Harness } from "./helpers.js";
+import { ADMIN, CLIENT, createHarness, settle, upsert, type Harness } from "./helpers.js";
 
 const HOUR = 3_600_000;
 let bot: Harness;
@@ -125,4 +125,88 @@ test("respeita ALLOWED_PHONES", async () => {
     bot.env.ALLOWED_PHONES = "*";
   }
   assert.equal(await run(24), 1);
+});
+
+/** O cliente escreve; devolve o que o bot respondeu a ele. */
+async function answer(text: string): Promise<string[]> {
+  const from = bot.evolution.sent.length;
+  await settle(); // o lembrete precisa ter sido gravado antes da resposta
+  await bot.post(upsert({ text }));
+  await bot.conversation.idle();
+  return bot.evolution.sent.slice(from).filter((m) => m.number === CLIENT).map((m) => m.text);
+}
+const alerts = () => bot.evolution.sent.filter((m) => m.number === ADMIN).map((m) => m.text);
+const event = () => bot.google.events.get(meeting.googleEventId) as { colorId?: string | null };
+
+test("o cliente confirma a presença respondendo sim ao lembrete", async () => {
+  await run(24);
+  assert.match(bot.evolution.sent[0]!.text, /Você confirma a presença\?/);
+  const [reply] = await answer("sim, confirmo");
+  assert.match(reply!, /^Presença confirmada![^]*meet\.google\.com/);
+  assert.ok((await stored()).attendanceConfirmedAt);
+  assert.equal(event().colorId, "10");
+  assert.equal(alerts().length, 1);
+  assert.match(alerts()[0]!, /confirmou a presença[^]*Consulta/);
+
+  // O lembrete de 2 h não pergunta de novo.
+  await run(2);
+  assert.doesNotMatch(bot.evolution.sent.at(-1)!.text, /confirma a presença/);
+  assert.match(bot.evolution.sent.at(-1)!.text, /remarcar ou cancelar/);
+});
+
+test("quem não respondeu é perguntado de novo no lembrete de 2 horas", async () => {
+  await run(24);
+  await run(2);
+  assert.match(bot.evolution.sent.at(-1)!.text, /Você confirma a presença\?/);
+  await answer("👍");
+  assert.ok((await stored()).attendanceConfirmedAt);
+});
+
+test("só um sim claro, dado ao lembrete, confirma a presença", async () => {
+  await answer("sim");
+  await run(24);
+  for (const text of ["não", "quanto custa?", "sim"]) await answer(text); // o último responde a outra mensagem do bot
+  assert.equal((await stored()).attendanceConfirmedAt, null);
+  assert.equal(alerts().length, 0);
+});
+
+test("o sim ao lembrete vale com o bot pausado, mas não se a equipe estiver na conversa", async () => {
+  await bot.db.contact.updateMany({ data: { pausedUntil: new Date(Date.now() + 24 * HOUR), pauseReason: "HANDOFF_REQUESTED" } });
+  await run(24);
+  await settle();
+  await bot.post(upsert({ fromMe: true, text: "posso te ligar?" }));
+  assert.deepEqual(await answer("sim"), []);
+  assert.equal((await stored()).attendanceConfirmedAt, null);
+  await run(2);
+  assert.match((await answer("sim"))[0]!, /^Presença confirmada!/);
+});
+
+test("se a reunião muda de horário, a presença precisa ser confirmada de novo", async () => {
+  await run(24);
+  await answer("sim");
+  const moved = new Date(meeting.startsAt.getTime() + 48 * HOUR);
+  bot.google.move(meeting.googleEventId, moved, new Date(moved.getTime() + 45 * 60_000));
+  await bot.booking.syncUpcoming();
+  assert.equal((await stored()).attendanceConfirmedAt, null);
+  assert.equal(event().colorId, null);
+  assert.equal(await run(24 - 48), 1);
+  assert.match(bot.evolution.sent.at(-1)!.text, /Você confirma a presença\?/);
+});
+
+test("um sim a um lembrete de horário que já mudou não confirma nada", async () => {
+  await run(24);
+  await settle();
+  const moved = new Date(meeting.startsAt.getTime() + 48 * HOUR);
+  bot.google.move(meeting.googleEventId, moved, new Date(moved.getTime() + 45 * 60_000));
+  await answer("sim");
+  assert.equal((await stored()).attendanceConfirmedAt, null);
+});
+
+test("se a agenda ou o aviso falharem, a presença fica registrada mesmo assim", async () => {
+  await run(24);
+  await settle();
+  bot.google.failNextChange = "before";
+  bot.evolution.failures = 1;
+  assert.match((await answer("sim"))[0]!, /^Presença confirmada!/);
+  assert.ok((await stored()).attendanceConfirmedAt);
 });

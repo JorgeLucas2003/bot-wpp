@@ -25,7 +25,16 @@ const bot = await createHarness(
 );
 const jid = "5581900000001@s.whatsapp.net";
 
-console.log('Você é o cliente. Escreva e tecle Enter. Para sair, escreva "sair".\n');
+/** Roda o job de lembretes como se faltassem 24 horas para a reunião ou, se ela é para já, 2 horas. */
+async function remind(): Promise<void> {
+  const next = await bot.db.appointment.findFirst({ where: { status: "CONFIRMED" }, orderBy: { startsAt: "asc" } });
+  if (!next || !bot.reminders) return;
+  for (const hours of [24, 2]) {
+    if (await bot.reminders.run(new Date(next.startsAt.getTime() - hours * 3_600_000))) return;
+  }
+}
+
+console.log('Você é o cliente. Escreva e tecle Enter. Para receber o lembrete da próxima reunião, escreva "/lembrete". Para sair, escreva "sair".\n');
 const input = createInterface({ input: process.stdin, output: process.stdout, prompt: "Você: " });
 input.prompt();
 
@@ -34,11 +43,15 @@ for await (const line of input) {
   if (text === "sair") break;
   if (text) {
     const before = bot.evolution.sent.length;
-    await bot.post(upsert({ jid, name: "Cliente", text }));
+    if (text === "/lembrete") await remind();
+    else await bot.post(upsert({ jid, name: "Cliente", text }));
     await bot.conversation.idle();
     const sent = bot.evolution.sent.slice(before);
     for (const m of sent) console.log(`\n${m.number === ADMIN ? "→ Alerta para o administrador" : "Bot"}: ${m.text}`);
-    if (sent.length === 0) console.log("\n(o bot está pausado: a conversa foi passada para uma pessoa)");
+    if (sent.length === 0) {
+      const reason = text === "/lembrete" ? "não há lembrete para enviar" : "o bot está pausado: a conversa foi passada para uma pessoa";
+      console.log(`\n(${reason})`);
+    }
     console.log();
   }
   input.prompt();
