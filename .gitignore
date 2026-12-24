@@ -3,6 +3,7 @@ dist/
 backups/
 src/generated/
 .env
+.env.novo
 *.db
 *.db-journal
 *.db-wal

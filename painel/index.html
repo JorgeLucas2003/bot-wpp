@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel do bot</title>
+<link rel="stylesheet" href="/painel.css">
+<script type="module" src="/painel.js"></script>
+</head>
+<body>
+<header class="top">
+  <div>
+    <p class="brand">Painel do bot</p>
+    <p id="office" class="office"></p>
+  </div>
+  <p id="bot" class="status" role="status"></p>
+</header>
+
+<div class="layout">
+  <nav aria-label="Etapas">
+    <a href="#escritorio" data-step="escritorio"><i></i><span>Escritório</span></a>
+    <a href="#atendimento" data-step="atendimento"><i></i><span>Atendimento</span></a>
+    <a href="#ia" data-step="ia"><i></i><span>Inteligência artificial</span></a>
+    <a href="#whatsapp" data-step="whatsapp"><i></i><span>WhatsApp</span></a>
+    <a href="#agenda" data-step="agenda"><i></i><span>Agenda</span></a>
+  </nav>
+
+  <main>
+    <p id="notice" class="notice" role="alert" hidden></p>
+
+    <section id="escritorio" hidden>
+      <h1>Escritório</h1>
+      <p class="lead">É tudo o que o bot sabe sobre vocês. O que não estiver aqui, ele não afirma: chama uma pessoa da equipe.</p>
+      <form id="business" novalidate>
+        <label>Nome do escritório
+          <input name="name" maxlength="120" required>
+        </label>
+        <label>O que vocês fazem
+          <textarea name="about" rows="3" maxlength="4000"></textarea>
+        </label>
+        <div id="sections"></div>
+        <button type="button" class="quiet" id="add-section">Adicionar um assunto</button>
+        <div class="actions"><button>Salvar</button><span class="saved" role="status"></span></div>
+      </form>
+    </section>
+
+    <section id="atendimento" hidden>
+      <h1>Atendimento</h1>
+      <p class="lead">Quando há reuniões, quem o bot atende e quem ele avisa.</p>
+      <form data-config novalidate>
+        <fieldset>
+          <legend>Reuniões</legend>
+          <div class="field" data-field="BUSINESS_DAYS">
+            <span class="label" id="days-label">Dias</span>
+            <div class="days" role="group" aria-labelledby="days-label">
+              <label><input type="checkbox" value="1"><span>Seg</span></label>
+              <label><input type="checkbox" value="2"><span>Ter</span></label>
+              <label><input type="checkbox" value="3"><span>Qua</span></label>
+              <label><input type="checkbox" value="4"><span>Qui</span></label>
+              <label><input type="checkbox" value="5"><span>Sex</span></label>
+              <label><input type="checkbox" value="6"><span>Sáb</span></label>
+              <label><input type="checkbox" value="7"><span>Dom</span></label>
+            </div>
+          </div>
+          <div class="row">
+            <label data-field="BUSINESS_START">Das <input type="time" name="BUSINESS_START"></label>
+            <label data-field="BUSINESS_END">Até <input type="time" name="BUSINESS_END"></label>
+            <label data-field="MEETING_MINUTES">Duração, em minutos <input type="number" min="5" step="5" name="MEETING_MINUTES"></label>
+          </div>
+          <div class="row">
+            <label data-field="MIN_NOTICE_HOURS">Antecedência para marcar, em horas <input type="number" min="0" name="MIN_NOTICE_HOURS"></label>
+            <label data-field="CHANGE_NOTICE_MINUTES">Prazo para cancelar, em minutos <input type="number" min="0" name="CHANGE_NOTICE_MINUTES"></label>
+            <label data-field="MAX_MEETINGS_PER_CLIENT">Reuniões futuras por cliente <input type="number" min="1" name="MAX_MEETINGS_PER_CLIENT"></label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Telefones</legend>
+          <label data-field="ADMIN_WHATSAPP">WhatsApp da equipe
+            <input name="ADMIN_WHATSAPP" inputmode="tel" placeholder="55 81 99999-9999">
+            <small>Recebe os pedidos de atendimento e o resumo do dia. Comece com 55 e o DDD.</small>
+          </label>
+          <label data-field="ALLOWED_PHONES">Quem o bot atende durante os testes
+            <textarea name="ALLOWED_PHONES" rows="3" inputmode="tel" placeholder="55 81 99999-9999"></textarea>
+            <small>Um número por linha. O bot ignora todos os outros e não guarda o que eles escrevem.</small>
+          </label>
+          <label data-field="TEAM_SUMMARY_TIME" class="short">Hora do resumo do dia
+            <input type="time" name="TEAM_SUMMARY_TIME">
+            <small>Deixe vazio para não receber.</small>
+          </label>
+        </fieldset>
+        <fieldset>
+          <legend>Mensagens automáticas</legend>
+          <label class="switch"><input type="checkbox" name="REMINDERS_ENABLED"><span>Lembrar o cliente 24 horas e 2 horas antes da reunião</span></label>
+          <label class="switch"><input type="checkbox" name="FOLLOW_UP_ENABLED"><span>Escrever 1 hora depois da reunião e oferecer a próxima</span></label>
+        </fieldset>
+        <div class="actions"><button>Salvar</button><span class="saved" role="status"></span></div>
+      </form>
+    </section>
+
+    <section id="ia" hidden>
+      <h1>Inteligência artificial</h1>
+      <p class="lead">O bot conversa usando o Gemini, do Google. Ele precisa de uma chave sua.</p>
+      <form data-config novalidate>
+        <label data-field="GEMINI_API_KEY">Chave do Gemini
+          <input type="password" name="GEMINI_API_KEY" autocomplete="off" spellcheck="false">
+          <small>Crie em <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">aistudio.google.com/apikey</a>. Ela fica só neste computador, e o painel não a mostra de novo.</small>
+        </label>
+        <label class="switch"><input type="checkbox" name="READ_FILES"><span>Ler fotos e PDFs que o cliente mandar<small>Eles são enviados ao Google. Em saúde ou advocacia, prefira desligar.</small></span></label>
+        <div class="actions"><button>Salvar</button><span class="saved" role="status"></span></div>
+      </form>
+    </section>
+
+    <section id="whatsapp" hidden>
+      <h1>WhatsApp</h1>
+      <p class="lead">Conecte o número que vai atender os clientes. De preferência, um que seja só do escritório.</p>
+      <p id="whatsapp-state" class="state" role="status">Conferindo...</p>
+      <button type="button" id="connect-whatsapp" hidden>Mostrar o QR code</button>
+      <div id="qr-area" class="qr" hidden>
+        <img id="qr" alt="QR code para conectar o WhatsApp" hidden>
+        <p id="qr-wait">Preparando o QR code...</p>
+        <ol>
+          <li>No celular do bot, abra o WhatsApp.</li>
+          <li>Vá em Aparelhos conectados e toque em Conectar aparelho.</li>
+          <li>Aponte para o código. Ele muda sozinho a cada poucos segundos.</li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="agenda" hidden>
+      <h1>Agenda</h1>
+      <p class="lead">O bot vê os horários ocupados e marca as reuniões no Google Calendar do escritório.</p>
+      <p id="agenda-state" class="state" role="status">Conferindo...</p>
+      <form data-config novalidate>
+        <details id="google-keys">
+          <summary>Dados do Google Cloud</summary>
+          <ol>
+            <li>No <a href="https://console.cloud.google.com/" target="_blank" rel="noreferrer">Google Cloud</a>, crie um projeto e ative a Google Calendar API.</li>
+            <li>Configure a tela de login com a conta dona da agenda. Para Gmail comum, use o tipo <a href="https://console.cloud.google.com/auth/overview/personal" target="_blank" rel="noreferrer">Personal</a>.</li>
+            <li>Crie um cliente OAuth do tipo Desktop app e copie os dois valores para cá.</li>
+          </ol>
+          <label data-field="GOOGLE_CLIENT_ID">ID do cliente <input type="password" name="GOOGLE_CLIENT_ID" autocomplete="off" spellcheck="false"></label>
+          <label data-field="GOOGLE_CLIENT_SECRET">Senha do cliente <input type="password" name="GOOGLE_CLIENT_SECRET" autocomplete="off" spellcheck="false"></label>
+          <div class="actions"><button class="quiet">Salvar</button><span class="saved" role="status"></span></div>
+        </details>
+      </form>
+      <button type="button" id="connect-google">Entrar com o Google</button>
+    </section>
+  </main>
+</div>
+
+<template id="section-template">
+  <div class="topic">
+    <label>Assunto <input data-part="title" maxlength="120" placeholder="Serviços, preços, endereço..."></label>
+    <label>O que o bot pode dizer <textarea data-part="text" rows="4" maxlength="8000"></textarea></label>
+    <button type="button" class="link" data-remove>Remover este assunto</button>
+  </div>
+</template>
+</body>
+</html>

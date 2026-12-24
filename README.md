@@ -63,6 +63,7 @@ Projeto de estudo, com um escritório fictício em `negocio.md`. Os testes autom
 | `src/modules/team` | comandos da equipe e resumo do dia |
 | `src/modules/privacy` | aviso ao cliente e exclusão de dados |
 | `src/modules/maintenance` | limpeza e cópia diárias do banco |
+| `src/panel` e `painel` | painel de configuração, no computador do bot |
 | `servidor` | instalação em um servidor Linux, uma por escritório |
 | `simulator` | WhatsApp, Google e Gemini simulados |
 | `tests` | testes automáticos |
@@ -99,11 +100,26 @@ Abra o `.env` e preencha três campos. O resto pode ficar como está.
 | `WEBHOOK_SECRET` | outra senha, com 16 caracteres ou mais |
 | `ALLOWED_PHONES` | o número que fará o papel de cliente, com 55 e DDD |
 
+Em vez de editar o arquivo, você pode usar o [painel](#painel-de-configuração), que cria as duas senhas sozinho.
+
 Depois crie o banco:
 
 ```powershell
 npm run db:deploy
 ```
+
+### Painel de configuração
+
+```powershell
+npm run painel
+```
+
+Abra <http://127.0.0.1:3100> no navegador do mesmo computador. A página guia as cinco etapas: dados do escritório, horários e telefones, chave da IA, QR code do WhatsApp e agenda do Google. Ela grava no `.env` e no `negocio.md`, e o bot usa o que mudou depois de reiniciar.
+
+- O painel não tem senha e só atende o próprio computador. Não o exponha na internet.
+- As chaves entram, mas não aparecem de novo na página.
+- Para o QR code, a Evolution precisa estar ligada (`npm run evolution:up`).
+- Atender todos os números (`ALLOWED_PHONES=*`) continua só no `.env`, para não acontecer por engano.
 
 ## 2. Testar com dados simulados
 
@@ -146,7 +162,7 @@ npm run dev
 
 O `npm run dev` fica rodando. Se o Windows perguntar sobre o firewall, permita em redes privadas: sem isso a Evolution, que está no Docker, não alcança o bot.
 
-Abra <http://localhost:8080/manager>, entre com a sua `EVOLUTION_API_KEY`, abra a instância `escritorio` e leia o QR code com o WhatsApp do bot (Aparelhos conectados → Conectar aparelho).
+Leia o QR code na etapa WhatsApp do [painel](#painel-de-configuração). Ou abra <http://localhost:8080/manager>, entre com a sua `EVOLUTION_API_KEY`, abra a instância `escritorio` e leia o QR code com o WhatsApp do bot (Aparelhos conectados → Conectar aparelho).
 
 ## 4. Testar com WhatsApp
 
