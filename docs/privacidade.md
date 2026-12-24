@@ -4,7 +4,7 @@ O que o bot já faz, o que cada escritório precisa decidir e o que deve passar 
 
 ## O que o bot faz
 
-- **Avisa:** junto da primeira resposta, o cliente fica sabendo que fala com uma assistente virtual, o que é guardado, por quanto tempo e que pode pedir a exclusão. O bot registra quando o aviso saiu.
+- **Avisa:** junto da primeira resposta, o cliente fica sabendo que fala com uma assistente virtual, que a IA do Google processa as mensagens e os áudios, o que é guardado, por quanto tempo e que pode pedir a exclusão. O bot registra quando o aviso saiu.
 - **Apaga no prazo:** mensagens e reuniões passadas saem do banco antes de completar `DATA_RETENTION_DAYS` (180 dias), já contando as cópias de segurança. Um contato sem mensagens nem reuniões sai junto.
 - **Atende pedidos:** se o cliente pedir para ver, corrigir ou apagar os dados, a IA chama uma pessoa da equipe. Ela não apaga nada sozinha.
 - **Guarda pouco:** a Evolution não grava conversas, e os logs não trazem o telefone completo, o e-mail nem o que o cliente escreveu.
