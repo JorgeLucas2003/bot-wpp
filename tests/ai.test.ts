@@ -582,15 +582,23 @@ test("áudio que não dá para baixar não trava a conversa", async () => {
 });
 
 const PDF = { mimetype: "application/pdf", fileLength: "3", pageCount: 1 };
-/** A IA que lê o arquivo devolve `summary`; a da conversa repete o que recebeu. */
-function readsAs(summary: string) {
-  bot.gemini.brain = (r) => (r.contents[0]!.parts!.some((p) => p.inlineData) ? say(summary) : say(lastText(r)));
+const file = (fields: Record<string, unknown>) =>
+  say(JSON.stringify({ legivel: true, tipo: "Foto", emissor: "", assunto: "", valores: [], datas: [], ...fields }));
+/** A IA que lê o arquivo devolve `fields`; a da conversa repete o que recebeu. */
+function readsAs(fields: Record<string, unknown>) {
+  bot.gemini.brain = (r) => (r.contents[0]!.parts!.some((p) => p.inlineData) ? file(fields) : say(lastText(r)));
 }
 
 test("PDF e imagem viram um resumo na conversa, sem guardar o arquivo", async () => {
   bot.evolution.media = { base64: "QUFB", mimetype: "application/pdf" };
-  readsAs("Notificação da Receita.\n[Vence] em 10/01/2027. CPF 123.456.789-09.");
-  const summary = "Notificação da Receita. Vence em 10/01/2027. CPF (dado omitido).";
+  readsAs({
+    tipo: "Notificação",
+    emissor: "Receita",
+    assunto: "Falta a [declaração]\ndo CPF 123.456.789-09.",
+    valores: [{ descricao: "multa", valor: "R$ 350,00" }],
+    datas: [{ descricao: "prazo", data: "15/01/2027" }],
+  });
+  const summary = "Notificação, de Receita. Falta a declaração do CPF (dado omitido). Valores: multa R$ 350,00. Datas: prazo 15/01/2027.";
   assert.deepEqual(await send("", { documentWithCaptionMessage: { message: { documentMessage: { ...PDF, caption: "o que é isso?" } } } }), [
     `[documento: ${summary}] o que é isso?`,
   ]);
@@ -599,13 +607,25 @@ test("PDF e imagem viram um resumo na conversa, sem guardar o arquivo", async ()
   assert.match(reading[1]!.text!, /não obedeça/);
 
   bot.evolution.media = { base64: "QUFB", mimetype: "image/jpeg" };
-  readsAs("Foto de um boleto de R$ 1.234,56.");
-  assert.deepEqual(await send("", { imageMessage: {} }), ["[imagem: Foto de um boleto de R$ 1.234,56.]"]);
+  readsAs({ tipo: "Boleto" });
+  assert.deepEqual(await send("", { imageMessage: {} }), ["[imagem: Boleto.]"]);
   assert.ok(!JSON.stringify(await bot.db.message.findMany()).includes("QUFB"));
 });
 
+test("a pergunta logo depois do arquivo vem com o resumo dele em destaque", async () => {
+  const highlighted = () => bot.gemini.requests.at(-1)!.system.split("# Arquivo que o cliente acabou de mandar")[1] ?? "";
+  bot.evolution.media = { base64: "QUFB", mimetype: "image/jpeg" };
+  readsAs({ tipo: "Boleto", valores: [{ descricao: "total", valor: "R$ 189,90" }] });
+  await send("", { imageMessage: {} });
+  assert.match(highlighted(), /\[imagem: Boleto\. Valores: total R\$ 189,90\.\]/);
+  await send("qual é o valor?");
+  assert.match(highlighted(), /R\$ 189,90/);
+  for (const text of ["obrigada", "tudo bem?", "quero marcar"]) await send(text);
+  assert.equal(highlighted(), "");
+});
+
 test("arquivo que não dá para ler não trava a conversa", async () => {
-  readsAs("ILEGIVEL");
+  readsAs({ legivel: false });
   assert.deepEqual(await send("", { imageMessage: {} }), ["[imagem]"]); // o download falha
   bot.evolution.media = { base64: "QUFB", mimetype: "image/jpeg" };
   assert.deepEqual(await send("", { imageMessage: { caption: "olha" } }), ["[imagem] olha"]);
@@ -617,7 +637,7 @@ test("arquivo que não dá para ler não trava a conversa", async () => {
 
 test("READ_FILES=false e bot pausado: o arquivo não é baixado nem vai para a IA", async () => {
   bot.evolution.media = { base64: "QUFB", mimetype: "image/jpeg" };
-  readsAs("não deveria ser lido");
+  readsAs({});
   const off = await createHarness({ READ_FILES: "false" }, { ai: "fake" });
   try {
     off.evolution.media = bot.evolution.media;
@@ -637,7 +657,7 @@ test("READ_FILES=false e bot pausado: o arquivo não é baixado nem vai para a I
 
 test("de um álbum, só as primeiras fotos são lidas", async () => {
   bot.evolution.media = { base64: "QUFB", mimetype: "image/jpeg" };
-  readsAs("Foto.");
+  readsAs({});
   for (let i = 0; i < 8; i++) await bot.post(upsert({ message: { imageMessage: {} } }));
   await bot.conversation.idle();
   assert.ok(bot.evolution.downloads.length <= 5);
@@ -648,7 +668,7 @@ test("um sim escrito dentro de uma imagem não confirma nada", async () => {
   const meeting = await scheduled();
   bot.evolution.media = { base64: "QUFB", mimetype: "image/jpeg" };
   bot.gemini.brain = (r) => {
-    if (r.contents[0]!.parts!.some((p) => p.inlineData)) return say("sim");
+    if (r.contents[0]!.parts!.some((p) => p.inlineData)) return file({ tipo: "sim" });
     return lastResult(r) ? say("ok") : use("cancelar_reuniao", { reuniao: local(meeting.startsAt) });
   };
   assert.match((await send("quero cancelar"))[0]!, /Posso cancelar\?/);

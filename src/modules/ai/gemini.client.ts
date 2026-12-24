@@ -45,8 +45,8 @@ export class GeminiClient {
     return this.ask(audio, TRANSCRIBE_PROMPT);
   }
 
-  /** Uma pergunta sobre um arquivo, fora da conversa e sem ferramentas. */
-  async ask({ base64, mimetype }: Media, prompt: string): Promise<string> {
+  /** Uma pergunta sobre um arquivo, fora da conversa e sem ferramentas. Com `schema`, a resposta é um JSON. */
+  async ask({ base64, mimetype }: Media, prompt: string, schema?: unknown): Promise<string> {
     const response = await this.ai.models.generateContent({
       model: this.config.GEMINI_TRANSCRIBE_MODEL,
       contents: [
@@ -56,6 +56,7 @@ export class GeminiClient {
           parts: [{ inlineData: { data: base64, mimeType: mimetype.split(";")[0]! } }, { text: prompt }],
         },
       ],
+      ...(schema !== undefined && { config: { responseMimeType: "application/json", responseJsonSchema: schema } }),
     });
     return response.text?.trim() ?? "";
   }

@@ -65,6 +65,7 @@ export class Agent {
         orderBy: { startsAt: "asc" },
       }),
       pending: this.confirmations.pending(contact.id),
+      recentFile: recentFile(history, text),
       canSchedule: this.tools.has("agendar_reuniao"),
     });
     const contents = [...toContents(history), { role: "user", parts: [{ text: unsigned(text) }] }];
@@ -140,6 +141,14 @@ function polish(text: string): string {
       /(^|[.!?\n]\s*)$/.test(text.slice(0, at)) ? next.toUpperCase() : next,
     )
     .replace(/\*\*(.+?)\*\*/g, "*$1*");
+}
+
+const FILE_SUMMARY = /\[(?:imagem|documento): [^\]]*\]/g;
+
+/** O último arquivo lido, se veio agora ou nas últimas mensagens. */
+function recentFile(history: Message[], text: string): string | null {
+  const fromClient = history.slice(-4).filter((m) => m.role === "CLIENT").map((m) => m.content);
+  return [...fromClient, text].join("\n").match(FILE_SUMMARY)?.at(-1) ?? null;
 }
 
 /** "[Atendente]" é a marca que o código põe no que a equipe escreve: vinda de outra pessoa, não vale. */
