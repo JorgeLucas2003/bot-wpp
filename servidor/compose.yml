@@ -1,0 +1,93 @@
+# Uma instalação completa, para um escritório. Quem chama este arquivo é o comando `bot`,
+# que passa a pasta do escritório em ESCRITORIO_DIR. Nenhuma porta é aberta: a Evolution
+# e os bancos só existem na rede interna deste escritório.
+x-logs: &logs
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  bot:
+    image: bot-wpp
+    pull_policy: never # montada aqui mesmo, pelo comando `bot`
+    restart: unless-stopped
+    init: true
+    # Tempo para terminar uma resposta em andamento antes de desligar.
+    stop_grace_period: 1m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PORT: "3000"
+      DATABASE_URL: file:/escritorio/dados/bot.db
+      BACKUP_DIR: /escritorio/backups
+      EVOLUTION_API_URL: http://evolution:8080
+      WEBHOOK_URL: http://bot:3000/webhook/evolution
+    volumes:
+      - ${ESCRITORIO_DIR:?use o comando bot}:/escritorio
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      start_period: 1m
+      start_interval: 2s
+    logging: *logs
+
+  evolution:
+    image: evoapicloud/evolution-api:v2.3.8
+    restart: unless-stopped
+    depends_on:
+      evolution-db:
+        condition: service_healthy
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      SERVER_URL: http://evolution:8080
+      AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY:?preencha EVOLUTION_API_KEY no .env}
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://evolution:${EVOLUTION_DB_PASSWORD:?preencha EVOLUTION_DB_PASSWORD no .env}@evolution-db:5432/evolution
+      DATABASE_CONNECTION_CLIENT_NAME: bot_wpp
+      CACHE_REDIS_ENABLED: "false"
+      CACHE_LOCAL_ENABLED: "true"
+      TELEMETRY_ENABLED: "false"
+      LOG_LEVEL: ERROR,WARN,INFO
+      # Guarda só a sessão do WhatsApp, nunca as conversas (ver docker-compose.yml).
+      DATABASE_SAVE_DATA_INSTANCE: "true"
+      DATABASE_SAVE_DATA_NEW_MESSAGE: "false"
+      DATABASE_SAVE_MESSAGE_UPDATE: "false"
+      DATABASE_SAVE_DATA_CONTACTS: "false"
+      DATABASE_SAVE_DATA_CHATS: "false"
+      DATABASE_SAVE_DATA_LABELS: "false"
+      DATABASE_SAVE_DATA_HISTORIC: "false"
+      DATABASE_SAVE_IS_ON_WHATSAPP: "false"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      start_period: 2m
+      start_interval: 3s
+    # O log da Evolution traz o conteúdo das mensagens. Para investigar um problema,
+    # troque por `logging: *logs` por um tempo.
+    logging:
+      driver: none
+    volumes:
+      - evolution_instances:/evolution/instances
+
+  evolution-db:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: evolution
+      POSTGRES_PASSWORD: ${EVOLUTION_DB_PASSWORD}
+      POSTGRES_DB: evolution
+    volumes:
+      - evolution_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U evolution"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *logs
+
+volumes:
+  evolution_instances:
+  evolution_db:

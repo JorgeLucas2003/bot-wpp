@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { IANAZone } from "luxon";
 import { validate as isValidCron } from "node-cron";
 import { z } from "zod";
+import { DEFAULT_PRIVACY_NOTICE } from "../modules/privacy/notice.js";
 
 const digits = /^\d{10,15}$/;
 
@@ -73,12 +74,25 @@ const schema = z
     GOOGLE_REFRESH_TOKEN: z.string().default(""),
     GOOGLE_CALENDAR_ID: z.string().min(1).default("primary"),
 
+    // Vazio: o cliente não recebe aviso.
+    PRIVACY_NOTICE: z.string().trim().default(DEFAULT_PRIVACY_NOTICE),
+    PRIVACY_POLICY_URL: z.union([z.literal(""), z.url()]).default(""),
+    // Prazo total, contando as cópias de segurança. 0: guarda para sempre.
+    DATA_RETENTION_DAYS: z.coerce.number().int().min(0).default(180),
+    // Vazia: sem cópias automáticas.
+    BACKUP_DIR: z.string().trim().default(""),
+    BACKUP_KEEP_DAYS: z.coerce.number().int().positive().default(7),
+
     REMINDERS_ENABLED: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),
     REMINDER_CRON: z.string().default("*/10 * * * *").refine((cron) => isValidCron(cron), "expressão cron inválida"),
   })
   .refine((env) => env.BUSINESS_START < env.BUSINESS_END, {
     path: ["BUSINESS_END"],
     message: "deve ser depois de BUSINESS_START",
+  })
+  .refine((env) => env.DATA_RETENTION_DAYS === 0 || env.DATA_RETENTION_DAYS > env.BACKUP_KEEP_DAYS + 1, {
+    path: ["DATA_RETENTION_DAYS"],
+    message: "deve passar de BACKUP_KEEP_DAYS em pelo menos 2 dias, ou ser 0 para guardar para sempre",
   })
   .refine((env) => !env.GEMINI_API_KEY || env.ADMIN_WHATSAPP, {
     path: ["ADMIN_WHATSAPP"],

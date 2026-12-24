@@ -10,7 +10,7 @@ export const CLIENT = "5581988887777";
 const DEBOUNCE_MS = 150;
 
 export function createHarness(overrides: Record<string, string> = {}, options?: simulator.HarnessOptions) {
-  return simulator.createHarness({ DEBOUNCE_SECONDS: String(DEBOUNCE_MS / 1000), SEND_RETRY_SECONDS: "0.05", ...overrides }, options);
+  return simulator.createHarness({ DEBOUNCE_SECONDS: String(DEBOUNCE_MS / 1000), SEND_RETRY_SECONDS: "0.05", PRIVACY_NOTICE: "", ...overrides }, options);
 }
 
 export function upsert(options: Partial<Parameters<typeof webhook.upsert>[0]>) {

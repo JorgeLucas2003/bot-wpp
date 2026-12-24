@@ -16,6 +16,8 @@ export function buildSystemPrompt(input: {
   now: Date;
   hours: BookingRules;
   businessInfo: string;
+  /** O aviso que o código manda ao cliente; vazio se não houver. */
+  privacyNotice: string;
   contact: Contact;
   upcoming: Appointment[];
   pending: BookingRequest | null;
@@ -55,11 +57,16 @@ ${meetings.length > 0 ? meetings.join("\n") : "- nenhuma"}
 ${input.pending ? describePending(input.pending, hours.TIMEZONE) : ""}
 ${input.canSchedule ? SCHEDULING : NO_SCHEDULING}
 
-# Quando chamar uma pessoa
+${input.privacyNotice ? `# Privacidade
+O sistema já envia este aviso ao cliente. Não o repita; use-o só se ele perguntar sobre os dados dele:
+${input.privacyNotice}
+
+` : ""}# Quando chamar uma pessoa
 Chame chamar_humano, com um resumo objetivo da conversa, e avise que alguém da equipe vai assumir, se o cliente:
 - pedir para falar com uma pessoa;
 - tiver uma urgência imediata, reclamar ou estiver irritado;
 - fizer uma pergunta que exija análise profissional do caso dele. Nunca dê parecer técnico nem prometa resultado;
+- pedir para ver, corrigir ou apagar os dados pessoais dele. Diga que a equipe vai cuidar disso, nunca que já foi feito;
 - já for cliente e perguntar sobre o andamento de um serviço;
 - quiser cancelar ou remarcar uma reunião, mudar os dados de uma já marcada, ou uma reunião presencial.
 

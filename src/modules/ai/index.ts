@@ -5,6 +5,7 @@ import type { BookingService } from "../calendar/booking.service.js";
 import type { Transcribe } from "../conversation/conversation.service.js";
 import type { BuildReply } from "../conversation/reply.js";
 import type { EvolutionClient } from "../whatsapp/evolution.client.js";
+import { privacyNotice } from "../privacy/notice.js";
 import { createAdminAlert, type AdminAlert } from "./admin-alert.js";
 import { Agent } from "./agent.js";
 import type { GeminiClient } from "./gemini.client.js";
@@ -46,7 +47,7 @@ export function createAi(deps: {
 
   return {
     alertAdmin,
-    buildReply: new Agent(db, gemini, tools, confirmations, booking, alertAdmin, env, businessInfo, log).reply,
+    buildReply: new Agent(db, gemini, tools, confirmations, booking, alertAdmin, env, businessInfo, privacyNotice(env), log).reply,
     transcribe: async (audio) => gemini.transcribe(await evolution.downloadMedia(audio)),
   };
 }

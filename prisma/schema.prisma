@@ -1,8 +1,10 @@
 // Datas são gravadas em UTC. A conversão para America/Recife fica em src/lib/time.ts.
 
 generator client {
-  provider = "prisma-client"
-  output   = "../src/generated/prisma"
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  // Sem isto o código gerado importa ".ts", que não existe depois do build.
+  importFileExtension = "js"
 }
 
 datasource db {
@@ -41,6 +43,9 @@ model Contact {
   // A IA responde quando pausedUntil é nulo ou já passou.
   pausedUntil DateTime?
   pauseReason PauseReason?
+
+  // Quando recebeu o aviso de privacidade; nulo se ainda não recebeu.
+  privacyNoticeAt DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

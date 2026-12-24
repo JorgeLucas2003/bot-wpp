@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# Cuida dos bots de um servidor Linux, um por escritório. Instruções: docs/servidor.md
+set -euo pipefail
+
+CODIGO=$(dirname "$(dirname "$(readlink -f "$0")")")
+ESCRITORIOS=${ESCRITORIOS_DIR:-/srv/bot-wpp}
+
+ajuda() {
+  cat <<TEXTO
+Uso: sudo bot <comando> <escritório>
+
+  novo <escritório>                  cria a pasta e as senhas de um escritório
+  subir <escritório>                 liga, ou aplica uma mudança no .env ou no negocio.md
+  conectar <escritório>              mostra o QR code para ligar o WhatsApp
+  agenda <escritório>                conecta o Google Calendar
+  status [escritório]                mostra o que está no ar
+  logs <escritório>                  acompanha o que o bot está fazendo (Ctrl+C para sair)
+  parar <escritório>                 desliga, sem apagar nada
+  backup <escritório>                faz uma cópia do banco agora
+  restaurar <escritório> <arquivo>   volta o banco para uma cópia
+  apagar-cliente <escritório> <tel>  apaga os dados de um cliente
+  atualizar                          baixa a versão nova e reinicia todos
+
+Os dados de cada escritório ficam em $ESCRITORIOS/<escritório>
+TEXTO
+}
+
+falhar() {
+  echo "$*" >&2
+  exit 1
+}
+
+escolher() {
+  nome=${1:-}
+  [[ $nome =~ ^[a-z0-9][a-z0-9-]*$ ]] || falhar "Informe o escritório, só com letras minúsculas, números e hífens. Exemplo: sudo bot subir silva"
+  pasta=$ESCRITORIOS/$nome
+}
+
+existente() {
+  escolher "$@"
+  [[ -f $pasta/.env ]] || falhar "Não há escritório \"$nome\". Para criar: sudo bot novo $nome"
+}
+
+compose() {
+  ESCRITORIO_DIR=$pasta docker compose -p "bot-$nome" --env-file "$pasta/.env" -f "$CODIGO/servidor/compose.yml" "$@"
+}
+
+montar_imagem() {
+  docker build -t bot-wpp -f "$CODIGO/servidor/Dockerfile" "$@" "$CODIGO"
+}
+
+# Um processo avulso do bot, com o banco e o .env do escritório.
+avulso() {
+  compose run --rm --no-deps bot "$@"
+}
+
+subir() {
+  # Um .env errado faria o bot reiniciar sem parar: confere antes.
+  avulso node -e 'import("/app/dist/config/env.js").then((m) => m.loadEnv()).catch((e) => { console.error(e.message); process.exit(1); })' ||
+    falhar "Corrija $pasta/.env e rode de novo."
+  compose up -d --wait --wait-timeout 300 evolution || falhar "A Evolution não subiu. Rode de novo daqui a um minuto."
+  # O bot lê o .env e o negocio.md só ao iniciar.
+  compose up -d --no-deps --force-recreate --wait --wait-timeout 120 bot || falhar "O bot não subiu. Veja: sudo bot logs $nome"
+}
+
+comando=${1:-}
+[[ $# -gt 0 ]] && shift
+case $comando in
+  "" | ajuda | -h | --help) ajuda; exit ;;
+esac
+[[ $EUID -eq 0 ]] || falhar "Rode com sudo: sudo bot $comando $*"
+docker compose version >/dev/null 2>&1 || falhar "Instale o Docker antes (docs/servidor.md)."
+if ! docker image inspect bot-wpp >/dev/null 2>&1; then
+  echo "Primeira vez: montando o bot. Leva alguns minutos."
+  montar_imagem
+fi
+
+case $comando in
+  novo)
+    escolher "$@"
+    [[ ! -e $pasta ]] || falhar "$pasta já existe."
+    umask 077
+    mkdir -p "$pasta/dados" "$pasta/backups"
+    cp "$CODIGO/negocio.md" "$pasta/negocio.md"
+    sed -e "s/^EVOLUTION_API_KEY=.*/EVOLUTION_API_KEY=$(openssl rand -hex 32)/" \
+      -e "s/^WEBHOOK_SECRET=.*/WEBHOOK_SECRET=$(openssl rand -hex 32)/" \
+      -e "s/^ALLOWED_PHONES=.*/ALLOWED_PHONES=/" "$CODIGO/.env.example" >"$pasta/.env"
+    printf '\n# --- Servidor (criada sozinha; não mude) ---\nEVOLUTION_DB_PASSWORD=%s\n' "$(openssl rand -hex 32)" >>"$pasta/.env"
+    chown -R 1000:1000 "$pasta" # o usuário do bot dentro do Docker
+    echo "Criado em $pasta. Agora preencha .env e negocio.md e rode: sudo bot subir $nome"
+    ;;
+  subir) existente "$@"; subir ;;
+  conectar) existente "$@"; compose exec bot npm run --silent evolution:setup -- --qr ;;
+  agenda) existente "$@"; avulso npm run --silent google:auth && avulso npm run --silent google:check && subir ;;
+  logs)
+    existente "$@"
+    compose logs -f --tail 100 --no-log-prefix bot |
+      docker run --rm -i -e TZ="$(sed -n 's/^TIMEZONE=//p' "$pasta/.env")" bot-wpp node_modules/.bin/pino-pretty --ignore pid,hostname --translateTime SYS:dd/mm\ HH:MM:ss
+    ;;
+  parar) existente "$@"; compose stop ;;
+  status)
+    if [[ $# -gt 0 ]]; then existente "$@"; compose ps; else docker ps --filter "name=^bot-" --format 'table {{.Names}}\t{{.Status}}'; fi
+    ;;
+  backup) existente "$@"; avulso npm run --silent backup ;;
+  restaurar)
+    existente "$@"
+    copia=${2:-}
+    [[ -f $copia ]] || falhar "Informe o arquivo da cópia. As que existem:"$'\n'"$(ls -1 "$pasta"/backups/*.db 2>/dev/null)"
+    read -rp "O banco de \"$nome\" vai voltar para $(basename "$copia"). O que veio depois se perde, e clientes apagados depois da cópia voltam. Digite SIM: " resposta
+    [[ $resposta == SIM ]] || falhar "Nada mudou."
+    compose stop bot
+    if [[ -f $pasta/dados/bot.db ]]; then
+      antes=$pasta/backups/bot-antes-de-restaurar-$(date +%F-%H%M%S).db
+      install -o 1000 -g 1000 -m 600 "$pasta/dados/bot.db" "$antes"
+      echo "O banco atual foi guardado em $antes"
+    fi
+    rm -f "$pasta"/dados/bot.db-{journal,wal,shm}
+    install -o 1000 -g 1000 -m 600 "$copia" "$pasta/dados/bot.db"
+    subir
+    ;;
+  apagar-cliente) existente "$@"; avulso npm run --silent cliente:apagar -- "${2:-}" ;;
+  atualizar)
+    git -C "$CODIGO" pull --ff-only
+    montar_imagem --pull
+    for arquivo in "$ESCRITORIOS"/*/.env; do
+      existente "$(basename "$(dirname "$arquivo")")"
+      [[ -n $(compose ps -q --status running bot) ]] || continue # quem estava parado continua parado
+      echo "Atualizando $nome"
+      avulso npm run --silent backup
+      subir
+    done
+    docker image prune -f --filter label=app=bot-wpp >/dev/null
+    ;;
+  *) ajuda; falhar "Comando desconhecido: $comando" ;;
+esac
