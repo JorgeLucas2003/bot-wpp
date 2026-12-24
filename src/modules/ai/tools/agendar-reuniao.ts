@@ -1,10 +1,16 @@
 import { z } from "zod";
 import type { Db } from "../../../db/client.js";
 import { formatDateTime, parseLocal } from "../../../lib/time.js";
-import type { BookingService } from "../../calendar/booking.service.js";
+import type { BookingRefusal, BookingService } from "../../calendar/booking.service.js";
 import type { Confirmations } from "./confirmations.js";
 import type { OfferedSlots } from "./offered-slots.js";
 import { defineTool, DirectReply, type Tool } from "./tool.js";
+
+const REFUSALS: Partial<Record<BookingRefusal, string>> = {
+  limite_de_reunioes:
+    "O cliente já tem o máximo de reuniões futuras. Diga isso com gentileza e ofereça chamar alguém da equipe para ajudar.",
+  pouca_antecedencia: "Está em cima da hora para esse horário. Chame consultar_agenda de novo e ofereça um mais tarde.",
+};
 
 export function agendarReuniao(
   db: Db,
@@ -34,20 +40,18 @@ export function agendarReuniao(
         return { erro: "horario_nao_consultado", detalhes: "Chame consultar_agenda e ofereça um horário livre." };
       }
 
+      if (await booking.atLimit(contact.id)) return { erro: "limite_de_reunioes", detalhes: REFUSALS.limite_de_reunioes };
+
       const request = { name: nome, email, subject: assunto, start };
-      if (!confirmations.check(contact.id, request, turn)) {
-        // Escrito aqui, e não pela IA, para o cliente sempre ver exatamente o que será marcado.
-        return new DirectReply(
-          `Confira os dados da reunião:\n\n*Quando:* ${formatDateTime(start, timezone)}\n*Nome:* ${nome}\n` +
-            `*E-mail:* ${email}\n*Assunto:* ${assunto}\n\nPosso confirmar?`,
-        );
-      }
+      // Escrita pelo código, e não pela IA, para o cliente sempre ver exatamente o que será marcado.
+      const question = confirmations.check(contact.id, request, turn);
+      if (question) return new DirectReply(question);
 
       const result = await booking.book({ contactId: contact.id, ...request });
       confirmations.clear(contact.id);
       offered.clear(contact.id); // o que foi mostrado antes já não vale
       if (!result.ok) {
-        return { erro: result.reason, detalhes: "Chame consultar_agenda de novo e ofereça outro horário." };
+        return { erro: result.reason, detalhes: REFUSALS[result.reason] ?? "Chame consultar_agenda de novo e ofereça outro horário." };
       }
       await db.contact.update({ where: { id: contact.id }, data: { name: nome, email } });
       const { startsAt, meetUrl } = result.appointment;

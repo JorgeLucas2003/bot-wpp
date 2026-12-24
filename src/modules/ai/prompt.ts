@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { DateTime } from "luxon";
 import type { Appointment, Contact } from "../../generated/prisma/client.js";
 import { formatDateTime } from "../../lib/time.js";
-import type { BusinessHours } from "../calendar/slots.js";
+import type { BookingRules } from "../calendar/booking.service.js";
 import type { BookingRequest } from "./tools/confirmations.js";
 
 /** Lê negocio.md sem os comentários de instrução. */
@@ -14,7 +14,7 @@ const WEEKDAYS = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "
 
 export function buildSystemPrompt(input: {
   now: Date;
-  hours: BusinessHours;
+  hours: BookingRules;
   businessInfo: string;
   contact: Contact;
   upcoming: Appointment[];
@@ -24,7 +24,7 @@ export function buildSystemPrompt(input: {
 }): string {
   const { hours, contact } = input;
   const now = DateTime.fromJSDate(input.now, { zone: hours.TIMEZONE }).setLocale("pt-BR");
-  const meetings = input.upcoming.map((a) => `- ${formatDateTime(a.startsAt, hours.TIMEZONE)}: ${a.subject}`);
+  const meetings = input.upcoming.map((a) => `- ${formatDateTime(a.startsAt, hours.TIMEZONE)}: ${a.subject}${a.meetUrl ? ` (link: ${a.meetUrl})` : ""}`);
 
   return `Você é a assistente virtual de atendimento do escritório descrito abaixo.
 Seu objetivo é acolher o cliente no WhatsApp, tirar dúvidas iniciais com clareza e ${
@@ -46,7 +46,7 @@ Use sempre esta data para entender "hoje", "amanhã" ou "segunda que vem". Nunca
 # Sobre o escritório
 ${input.businessInfo || "Nenhuma informação cadastrada."}
 
-Reuniões: ${hours.BUSINESS_DAYS.map((d) => WEEKDAYS[d - 1]).join(", ")}, das ${hours.BUSINESS_START} às ${hours.BUSINESS_END}, com ${hours.MEETING_MINUTES} minutos, on-line pelo Google Meet.
+Reuniões: ${hours.BUSINESS_DAYS.map((d) => WEEKDAYS[d - 1]).join(", ")}, das ${hours.BUSINESS_START} às ${hours.BUSINESS_END}, com ${hours.MEETING_MINUTES} minutos, on-line pelo Google Meet.${hours.MIN_NOTICE_HOURS > 0 ? ` Só dá para marcar com pelo menos ${hours.MIN_NOTICE_HOURS} h de antecedência.` : ""} Cada cliente pode ter no máximo ${hours.MAX_MEETINGS_PER_CLIENT} reuniões futuras.
 
 # Cliente
 Nome no WhatsApp: ${contact.name ?? "desconhecido"}. E-mail: ${contact.email ?? "ainda não informado"}.

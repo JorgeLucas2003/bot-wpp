@@ -81,8 +81,24 @@ test("reunião remarcada na agenda: espera o novo horário e lembra de novo", as
   assert.equal(await run(24 - 48), 1);
 });
 
+test("reunião distante antecipada na agenda também é lembrada", async () => {
+  const later = new Date(meeting.startsAt.getTime() + 5 * 24 * HOUR);
+  await bot.db.appointment.update({ where: { id: meeting.id }, data: { startsAt: later, slotKey: later.toISOString() } });
+  assert.equal(await run(20), 1);
+  assert.equal((await stored()).startsAt.getTime(), meeting.startsAt.getTime());
+});
+
+test("reunião adiada depois do último lembrete ganha lembretes novos", async () => {
+  await run(2);
+  const moved = new Date(meeting.startsAt.getTime() + 48 * HOUR);
+  bot.google.move(meeting.googleEventId, moved, new Date(moved.getTime() + 45 * 60_000));
+  assert.equal(await run(1.5), 0);
+  assert.equal(await run(24 - 48), 1);
+  assert.equal(await run(2 - 48), 1);
+});
+
 test("se o envio falhar, tenta na rodada seguinte", async () => {
-  bot.evolution.failNext = true;
+  bot.evolution.failures = 1;
   assert.equal(await run(24), 0);
   assert.equal(await run(23.9), 1);
 });

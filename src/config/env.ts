@@ -44,6 +44,7 @@ const schema = z
     AI_ENABLED: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),
     ALLOWED_PHONES: allowedPhones,
     DEBOUNCE_SECONDS: z.coerce.number().min(0).default(6),
+    SEND_RETRY_SECONDS: z.coerce.number().positive().default(15),
     HISTORY_LIMIT: z.coerce.number().int().positive().default(15),
     HUMAN_REPLY_PAUSE_HOURS: z.coerce.number().positive().default(2),
     HANDOFF_PAUSE_HOURS: z.coerce.number().positive().default(24),
@@ -64,6 +65,8 @@ const schema = z
     BUSINESS_END: clock.default("18:00"),
     BUSINESS_DAYS: weekdays.default([1, 2, 3, 4, 5]),
     MEETING_MINUTES: z.coerce.number().int().min(5).default(45),
+    MIN_NOTICE_HOURS: z.coerce.number().min(0).default(2),
+    MAX_MEETINGS_PER_CLIENT: z.coerce.number().int().positive().default(2),
 
     // Vazios até a agenda ser conectada (npm run google:auth).
     GOOGLE_CLIENT_ID: z.string().default(""),

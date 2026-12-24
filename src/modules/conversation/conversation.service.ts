@@ -4,21 +4,37 @@ import type { Contact, Message } from "../../generated/prisma/client.js";
 import { maskPhone, type Logger } from "../../lib/logger.js";
 import { addHours } from "../../lib/time.js";
 import { Debouncer } from "../whatsapp/debounce.js";
-import type { EvolutionClient } from "../whatsapp/evolution.client.js";
+import { EvolutionError, type EvolutionClient } from "../whatsapp/evolution.client.js";
 import type { IncomingMessage } from "../whatsapp/webhook.filter.js";
 import { isPaused, pauseContact } from "./pause.service.js";
+import type { AdminAlert } from "../ai/admin-alert.js";
 import type { BuildReply } from "./reply.js";
+
+// Avisos sobre um cliente que escreve durante a pausa: um a cada meia hora, no máximo.
+const PAUSE_ALERT_INTERVAL_MS = 30 * 60 * 1000;
+const MAX_RETRY_SECONDS = 10 * 60;
 
 // Se o bot ficou fora do ar, não responde do nada a uma conversa de ontem.
 const MAX_REPLY_DELAY_HOURS = 12;
 
 export type Transcribe = (audio: unknown) => Promise<string>;
 
-type ConversationConfig = Pick<Env, "AI_ENABLED" | "DEBOUNCE_SECONDS" | "HISTORY_LIMIT" | "HUMAN_REPLY_PAUSE_HOURS">;
+type ConversationConfig = Pick<Env, "AI_ENABLED" | "DEBOUNCE_SECONDS" | "SEND_RETRY_SECONDS" | "HISTORY_LIMIT" | "HUMAN_REPLY_PAUSE_HOURS">;
+
+/** Uma resposta pronta que ainda não chegou ao cliente. */
+interface Delivery {
+  text: string;
+  /** As mensagens do cliente que ela responde. */
+  answers: string[];
+  startedAt: Date;
+  failures: number;
+}
 
 export class ConversationService {
   private readonly debouncer: Debouncer;
   private readonly sending = new Map<string, Promise<unknown>>();
+  private readonly undelivered = new Map<string, Delivery>();
+  private readonly lastPauseAlert = new Map<string, number>();
   private readonly transcribing = new Map<string, Promise<void>>();
 
   constructor(
@@ -27,7 +43,7 @@ export class ConversationService {
     private readonly buildReply: BuildReply,
     private readonly config: ConversationConfig,
     private readonly log: Logger,
-    private readonly transcribe?: Transcribe,
+    private readonly ai?: { transcribe: Transcribe; alertAdmin: AdminAlert } | null,
   ) {
     this.debouncer = new Debouncer(config.DEBOUNCE_SECONDS * 1000, (id) => this.respond(id), log);
   }
@@ -36,14 +52,18 @@ export class ConversationService {
     const contact = await this.db.contact.upsert({
       where: { phone: message.phone },
       create: { phone: message.phone, name: message.name },
-      update: message.name ? { name: message.name } : {},
+      update: {},
     });
+    // O nome do WhatsApp só serve enquanto não há outro: o cliente informa o completo ao marcar.
+    if (!contact.name && message.name) {
+      await this.db.contact.update({ where: { id: contact.id }, data: { name: message.name } });
+    }
 
     if (message.fromMe) return this.receiveFromPhone(contact, message);
 
     if (!(await this.save(contact.id, "CLIENT", message))) return;
-    if (message.audio && this.transcribe && this.config.AI_ENABLED && !isPaused(contact)) {
-      this.startTranscription(message.waMessageId, message.audio, this.transcribe);
+    if (message.audio && this.ai && this.config.AI_ENABLED && !isPaused(contact)) {
+      this.startTranscription(message.waMessageId, message.audio, this.ai.transcribe);
     }
     this.debouncer.schedule(contact.id);
   }
@@ -107,6 +127,10 @@ export class ConversationService {
   }
 
   private async respond(contactId: string): Promise<void> {
+    // Antes de tudo, a resposta que ficou pronta e não saiu.
+    const late = this.undelivered.get(contactId);
+    if (late && !(await this.deliver(contactId, late))) return;
+
     const startedAt = new Date();
     const find = () =>
       this.db.message.findMany({
@@ -130,16 +154,64 @@ export class ConversationService {
       const text = recent.map((m) => m.content).join("\n");
       const pendingIds = new Set(pending.map((m) => m.id));
       const history = (await this.history(contactId)).filter((m) => !pendingIds.has(m.id));
-      const reply = await this.buildReply({ contact, text, history });
-      // A resposta pode demorar; confere se ninguém assumiu a conversa nesse meio-tempo.
-      // Não basta olhar a pausa: chamar_humano também pausa, e o cliente precisa receber o aviso.
-      if (!(await this.humanRepliedSince(contactId, startedAt))) await this.send(contactId, reply);
+      const reply = await this.buildReply({ contact, text, receivedAt: recent[0]!.createdAt, history });
+      await this.deliver(contactId, { text: reply, answers: [...pendingIds], startedAt, failures: 0 });
+      return;
     }
 
-    await this.db.message.updateMany({
-      where: { id: { in: pending.map((m) => m.id) } },
-      data: { handledAt: new Date() },
-    });
+    if (recent.length > 0) await this.alertWhilePaused(contact, recent);
+    await this.markHandled(pending.map((m) => m.id));
+  }
+
+  /**
+   * Entrega a resposta. Se o envio falhar, guarda o texto e tenta de novo mais tarde, sem
+   * consultar a IA outra vez: ela pode já ter marcado a reunião. Devolve false se vai tentar de novo.
+   */
+  private async deliver(contactId: string, delivery: Delivery): Promise<boolean> {
+    // A resposta pode demorar; confere se ninguém assumiu a conversa nesse meio-tempo.
+    // Não basta olhar a pausa: chamar_humano também pausa, e o cliente precisa receber o aviso.
+    if (!(await this.humanRepliedSince(contactId, delivery.startedAt))) {
+      try {
+        await this.send(contactId, delivery.text);
+      } catch (err) {
+        delivery.failures++;
+        // Se a Evolution recebeu o pedido e só não respondeu direito, a mensagem pode ter
+        // saído: vale uma nova tentativa, não uma série de mensagens repetidas.
+        const maybeSent = !(err instanceof EvolutionError) && (err as Error).message !== "fetch failed";
+        const expired = delivery.startedAt < addHours(new Date(), -MAX_REPLY_DELAY_HOURS);
+        if (!expired && !(maybeSent && delivery.failures > 1)) {
+          this.undelivered.set(contactId, delivery);
+          const seconds = Math.min(this.config.SEND_RETRY_SECONDS * 2 ** (delivery.failures - 1), MAX_RETRY_SECONDS);
+          this.log.warn({ err, seconds }, "a resposta não saiu; vou tentar de novo");
+          // Se o cliente acabou de escrever, a contagem dele já traz a conversa de volta.
+          if (!this.debouncer.isScheduled(contactId)) this.debouncer.schedule(contactId, seconds * 1000);
+          return false;
+        }
+        this.log.error({ err }, "desisti de enviar uma resposta");
+      }
+    }
+    this.undelivered.delete(contactId);
+    await this.markHandled(delivery.answers);
+    return true;
+  }
+
+  private async markHandled(ids: string[]): Promise<void> {
+    await this.db.message.updateMany({ where: { id: { in: ids } }, data: { handledAt: new Date() } });
+  }
+
+  /** O bot passou a conversa para a equipe e está quieto: alguém precisa saber que o cliente continua escrevendo. */
+  private async alertWhilePaused(contact: Contact, messages: Message[]): Promise<void> {
+    if (!this.ai || !this.config.AI_ENABLED || contact.pauseReason !== "HANDOFF_REQUESTED" || !isPaused(contact)) return;
+    if (Date.now() - (this.lastPauseAlert.get(contact.id) ?? 0) < PAUSE_ALERT_INTERVAL_MS) return;
+    // Se um atendente está conversando com o cliente, ele já está vendo as mensagens.
+    if (await this.humanRepliedSince(contact.id, addHours(new Date(), -this.config.HUMAN_REPLY_PAUSE_HOURS))) return;
+    const text = messages.map((m) => m.content).join("\n");
+    try {
+      await this.ai.alertAdmin("💬 *O cliente escreveu e está esperando a equipe*", contact, text);
+      this.lastPauseAlert.set(contact.id, Date.now());
+    } catch (err) {
+      this.log.error({ err }, "não consegui avisar o administrador");
+    }
   }
 
   private async humanRepliedSince(contactId: string, since: Date): Promise<boolean> {
@@ -153,7 +225,10 @@ export class ConversationService {
     const task = previous.catch(() => undefined).then(async () => {
       const { phone } = await this.db.contact.findUniqueOrThrow({ where: { id: contactId } });
       const sent = await this.evolution.sendText(phone, text);
-      await this.save(contactId, "BOT", { ...sent, type: "TEXT", content: text });
+      // Já saiu: se gravar falhar, um erro aqui faria a mensagem ser enviada de novo.
+      await this.save(contactId, "BOT", { ...sent, type: "TEXT", content: text }).catch((err) =>
+        this.log.error({ err }, "não consegui gravar uma mensagem enviada"),
+      );
       this.log.info({ phone: maskPhone(phone) }, "mensagem enviada");
     });
     this.sending.set(contactId, task);

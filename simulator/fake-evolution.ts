@@ -4,7 +4,10 @@ import { listen, readJson } from "./http.js";
 /** Imita os endpoints de envio e de download de mídia da Evolution. */
 export class FakeEvolution {
   sent: { number: string; text: string; id: string }[] = [];
-  failNext = false;
+  /** Quantos envios seguidos ainda vão falhar. */
+  failures = 0;
+  /** Envia, mas devolve uma resposta que o bot não entende. */
+  garbled = false;
   /** Roda depois de "enviar", antes de responder ao bot. */
   beforeResponse: (id: string) => Promise<void> = async () => {};
   /** O que o download de mídia devolve; null simula uma falha. */
@@ -22,8 +25,8 @@ export class FakeEvolution {
         return;
       }
       const { number, text } = body;
-      if (this.failNext) {
-        this.failNext = false;
+      if (this.failures > 0) {
+        this.failures--;
         res.writeHead(500).end("{}");
         return;
       }
@@ -31,6 +34,7 @@ export class FakeEvolution {
       this.sent.push({ number, text, id });
       await this.beforeResponse(id);
       res.writeHead(201, { "content-type": "application/json" });
+      if (this.garbled) return res.end("{}");
       res.end(JSON.stringify({ key: { id, fromMe: true }, messageTimestamp: Math.floor(Date.now() / 1000) }));
     });
     return listen(this.server);

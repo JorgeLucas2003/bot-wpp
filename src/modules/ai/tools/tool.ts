@@ -3,7 +3,12 @@ import { z } from "zod";
 import type { Contact } from "../../../generated/prisma/client.js";
 
 /** Uma vez que a IA é chamada para responder ao cliente. Pode ter vários usos de ferramenta. */
-export type Turn = symbol;
+export interface Turn {
+  /** O que o cliente acabou de escrever. */
+  text: string;
+  /** O que o bot já tinha entregado ao cliente quando ele escreveu. */
+  delivered: string[];
+}
 
 /** Texto que vai direto para o cliente e encerra o turno, sem passar pela redação da IA. */
 export class DirectReply {

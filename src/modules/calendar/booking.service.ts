@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { isUniqueViolation, type Db } from "../../db/client.js";
+import type { Env } from "../../config/env.js";
 import type { Appointment } from "../../generated/prisma/client.js";
 import type { Logger } from "../../lib/logger.js";
+import { addHours } from "../../lib/time.js";
 import type { CalendarEvent, GoogleCalendarClient } from "./google.client.js";
 import { freeSlots, overlaps, slotStartingAt, type BusinessHours, type Interval } from "./slots.js";
 
@@ -18,7 +20,14 @@ export interface BookingRequest {
   start: Date;
 }
 
-export type BookingRefusal = "fora_do_horario_de_atendimento" | "horario_passado" | "horario_ocupado";
+export type BookingRefusal =
+  | "fora_do_horario_de_atendimento"
+  | "horario_passado"
+  | "pouca_antecedencia"
+  | "limite_de_reunioes"
+  | "horario_ocupado";
+
+export type BookingRules = BusinessHours & Pick<Env, "MIN_NOTICE_HOURS" | "MAX_MEETINGS_PER_CLIENT">;
 
 export type BookingResult = { ok: true; appointment: Appointment } | { ok: false; reason: BookingRefusal };
 
@@ -28,13 +37,13 @@ export class BookingService {
   constructor(
     private readonly db: Db,
     private readonly google: GoogleCalendarClient,
-    private readonly hours: BusinessHours,
+    private readonly hours: BookingRules,
     private readonly log: Logger,
   ) {}
 
-  /** Horários livres no período, do agora em diante e por no máximo 31 dias. */
+  /** Horários livres no período, respeitada a antecedência mínima, e por no máximo 31 dias. */
   async available(from: Date, to: Date): Promise<Interval[]> {
-    const start = new Date(Math.max(from.getTime(), Date.now()));
+    const start = new Date(Math.max(from.getTime(), this.earliestStart().getTime()));
     const end = new Date(Math.min(to.getTime(), start.getTime() + MAX_RANGE_DAYS * DAY_MS));
     if (end <= start) return [];
     return freeSlots({ start, end }, await this.google.busy({ start, end }), this.hours);
@@ -53,12 +62,39 @@ export class BookingService {
       return repeated ? { ok: true, appointment: holder } : { ok: false, reason: "horario_ocupado" };
     }
 
+    if (slot.start < this.earliestStart()) return { ok: false, reason: "pouca_antecedencia" };
+    if (await this.atLimit(request.contactId)) return { ok: false, reason: "limite_de_reunioes" };
+
     const busy = await this.google.busy(slot);
     if (busy.some((b) => overlaps(slot, b))) return { ok: false, reason: "horario_ocupado" };
 
     const reserved = await this.reserve(request, slot);
     if (!reserved) return { ok: false, reason: "horario_ocupado" };
     return { ok: true, appointment: await this.createEvent(reserved) };
+  }
+
+  /** O cliente já tem todas as reuniões futuras que pode ter. */
+  async atLimit(contactId: string): Promise<boolean> {
+    const count = await this.db.appointment.count({
+      where: { contactId, status: { not: "CANCELLED" }, startsAt: { gt: new Date() } },
+    });
+    return count >= this.hours.MAX_MEETINGS_PER_CLIENT;
+  }
+
+  /**
+   * Alinha com o Google as reuniões futuras, de um cliente ou de todos.
+   * Se uma consulta falhar, aquela reunião fica como estava.
+   */
+  async syncUpcoming(contactId?: string, now = new Date()): Promise<void> {
+    const upcoming = await this.db.appointment.findMany({
+      where: { contactId, status: "CONFIRMED", startsAt: { gt: now } },
+      orderBy: { startsAt: "asc" },
+    });
+    for (const appointment of upcoming) {
+      await this.sync(appointment).catch((err) =>
+        this.log.error({ err, id: appointment.id }, "não consegui conferir a reunião na agenda"),
+      );
+    }
   }
 
   /**
@@ -79,6 +115,10 @@ export class BookingService {
       const { status } = await this.sync(appointment);
       this.log.info({ id: appointment.id, status }, "reserva pendente resolvida");
     }
+  }
+
+  private earliestStart(): Date {
+    return addHours(new Date(), this.hours.MIN_NOTICE_HOURS);
   }
 
   private async currentHolder(slot: Interval): Promise<Appointment | null> {
@@ -133,6 +173,12 @@ export class BookingService {
 
   private async confirm(appointment: Appointment, event: CalendarEvent): Promise<Appointment> {
     const moved = event.start.getTime() !== appointment.startsAt.getTime();
+    const changed =
+      moved ||
+      appointment.status !== "CONFIRMED" ||
+      event.end.getTime() !== appointment.endsAt.getTime() ||
+      event.meetUrl !== appointment.meetUrl;
+    if (!changed) return appointment;
     const data = {
       status: "CONFIRMED" as const,
       startsAt: event.start,

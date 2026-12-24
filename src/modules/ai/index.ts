@@ -5,7 +5,7 @@ import type { BookingService } from "../calendar/booking.service.js";
 import type { Transcribe } from "../conversation/conversation.service.js";
 import type { BuildReply } from "../conversation/reply.js";
 import type { EvolutionClient } from "../whatsapp/evolution.client.js";
-import { createAdminAlert } from "./admin-alert.js";
+import { createAdminAlert, type AdminAlert } from "./admin-alert.js";
 import { Agent } from "./agent.js";
 import type { GeminiClient } from "./gemini.client.js";
 import { agendarReuniao } from "./tools/agendar-reuniao.js";
@@ -17,6 +17,7 @@ import { OfferedSlots } from "./tools/offered-slots.js";
 export interface Ai {
   buildReply: BuildReply;
   transcribe: Transcribe;
+  alertAdmin: AdminAlert;
 }
 
 export function createAi(deps: {
@@ -32,7 +33,7 @@ export function createAi(deps: {
   const { env, db, evolution, gemini, booking, businessInfo, log } = deps;
   const alertAdmin = createAdminAlert(evolution, env.ADMIN_WHATSAPP);
   const offered = new OfferedSlots();
-  const confirmations = new Confirmations();
+  const confirmations = new Confirmations(env.TIMEZONE);
   const tools = [
     ...(booking
       ? [
@@ -44,7 +45,8 @@ export function createAi(deps: {
   ];
 
   return {
-    buildReply: new Agent(db, gemini, tools, confirmations, alertAdmin, env, businessInfo, log).reply,
+    alertAdmin,
+    buildReply: new Agent(db, gemini, tools, confirmations, booking, alertAdmin, env, businessInfo, log).reply,
     transcribe: async (audio) => gemini.transcribe(await evolution.downloadMedia(audio)),
   };
 }
