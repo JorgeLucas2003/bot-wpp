@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { formatDateTime, parseLocal } from "../../../lib/time.js";
-import type { BookingService } from "../../calendar/booking.service.js";
+import type { BookingService, ChangeRefusal } from "../../calendar/booking.service.js";
 import type { AdminAlert } from "../admin-alert.js";
 import { REFUSALS } from "./agendar-reuniao.js";
 import type { Confirmations } from "./confirmations.js";
@@ -8,12 +8,16 @@ import type { OfferedSlots } from "./offered-slots.js";
 import { defineTool, DirectReply, type Tool } from "./tool.js";
 
 const INVALID_DATE = { erro: "data_invalida", detalhes: "Use AAAA-MM-DDTHH:MM." };
-const NOT_FOUND = {
-  erro: "reuniao_nao_encontrada",
-  detalhes:
+const CHANGE_REFUSALS: Record<ChangeRefusal, string> = {
+  reuniao_nao_encontrada:
     "O cliente não tem reunião nesse horário, ou ela acabou de ser mudada pela equipe. Confira \"Próximas reuniões\". " +
     "Se continuar em dúvida, chame chamar_humano.",
+  prazo_encerrado:
+    "Está em cima da hora, e a reunião continua marcada. Chame chamar_humano agora, com o pedido do cliente e o horário da reunião. " +
+    "Depois diga que não dá mais para mudar por aqui, mas que a equipe foi avisada.",
 };
+const refuse = (reason: ChangeRefusal) => ({ erro: reason, detalhes: CHANGE_REFUSALS[reason] });
+const isChangeRefusal = (reason: string): reason is ChangeRefusal => reason in CHANGE_REFUSALS;
 
 const reuniao = z
   .string()
@@ -41,7 +45,8 @@ export function remarcarReuniao(
       const to = parseLocal(novo_horario, timezone)?.toJSDate();
       if (!from || !to) return INVALID_DATE;
       const current = await booking.findUpcoming(contact.id, from);
-      if (!current) return NOT_FOUND;
+      if (!current) return refuse("reuniao_nao_encontrada");
+      if (!booking.canChange(current)) return refuse("prazo_encerrado");
       if (from.getTime() === to.getTime()) {
         return { erro: "mesmo_horario", detalhes: "A reunião já está nesse horário. Diga isso e pergunte qual horário ele prefere." };
       }
@@ -56,7 +61,7 @@ export function remarcarReuniao(
       confirmations.clear(contact.id);
       offered.clear(contact.id); // o que foi mostrado antes já não vale
       if (!result.ok) {
-        if (result.reason === "reuniao_nao_encontrada") return NOT_FOUND;
+        if (isChangeRefusal(result.reason)) return refuse(result.reason);
         return { erro: result.reason, detalhes: REFUSALS[result.reason] ?? "Chame consultar_agenda de novo e ofereça outro horário." };
       }
       const { subject, attendeeEmail, meetUrl } = result.appointment;
@@ -87,7 +92,8 @@ export function cancelarReuniao(
       const start = parseLocal(reuniao, timezone)?.toJSDate();
       if (!start) return INVALID_DATE;
       const current = await booking.findUpcoming(contact.id, start);
-      if (!current) return NOT_FOUND;
+      if (!current) return refuse("reuniao_nao_encontrada");
+      if (!booking.canChange(current)) return refuse("prazo_encerrado");
 
       const { subject } = current;
       const question = confirmations.check(contact.id, { kind: "cancelar", subject, start }, turn);
@@ -95,7 +101,7 @@ export function cancelarReuniao(
 
       const result = await booking.cancel(contact.id, start);
       confirmations.clear(contact.id);
-      if (!result.ok) return NOT_FOUND;
+      if (!result.ok) return refuse(result.reason);
       const when = formatDateTime(start, timezone);
       await notifyTeam("❌ *Reunião cancelada pelo cliente*", contact, `Assunto: ${subject}\nEra: ${when}`);
       return new DirectReply(

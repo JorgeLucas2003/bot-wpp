@@ -27,12 +27,12 @@ export type BookingRefusal =
   | "limite_de_reunioes"
   | "horario_ocupado";
 
-export type BookingRules = BusinessHours & Pick<Env, "MIN_NOTICE_HOURS" | "MAX_MEETINGS_PER_CLIENT">;
+export type BookingRules = BusinessHours & Pick<Env, "MIN_NOTICE_HOURS" | "CHANGE_NOTICE_MINUTES" | "MAX_MEETINGS_PER_CLIENT">;
 
 type Refused<Reason> = { ok: false; reason: Reason };
 type BookingResult = { ok: true; appointment: Appointment } | Refused<BookingRefusal>;
-/** Alguém pode ter apagado ou mudado a reunião enquanto o cliente decidia. */
-type ChangeRefusal = "reuniao_nao_encontrada";
+/** Enquanto o cliente decidia, alguém pode ter apagado ou mudado a reunião, ou o prazo pode ter acabado. */
+export type ChangeRefusal = "reuniao_nao_encontrada" | "prazo_encerrado";
 type RescheduleResult = { ok: true; appointment: Appointment } | Refused<BookingRefusal | ChangeRefusal>;
 type CancelResult = { ok: true } | Refused<ChangeRefusal>;
 
@@ -91,6 +91,7 @@ export class BookingService {
     if (slot.start <= new Date()) return { ok: false, reason: "horario_passado" };
     const appointment = await this.findUpcoming(contactId, from);
     if (!appointment) return { ok: false, reason: "reuniao_nao_encontrada" };
+    if (!this.canChange(appointment)) return { ok: false, reason: "prazo_encerrado" };
     if (slot.start.getTime() === appointment.startsAt.getTime()) return { ok: true, appointment };
     if (slot.start < this.earliestStart()) return { ok: false, reason: "pouca_antecedencia" };
     if (await this.currentHolder(slot)) return { ok: false, reason: "horario_ocupado" };
@@ -113,6 +114,7 @@ export class BookingService {
   async cancel(contactId: string, start: Date): Promise<CancelResult> {
     const appointment = await this.findUpcoming(contactId, start);
     if (!appointment) return { ok: false, reason: "reuniao_nao_encontrada" };
+    if (!this.canChange(appointment)) return { ok: false, reason: "prazo_encerrado" };
     return this.whileChanging(appointment.id, async () => {
       try {
         await this.google.remove(appointment.googleEventId);
@@ -123,6 +125,11 @@ export class BookingService {
       await this.release(appointment);
       return { ok: true };
     });
+  }
+
+  /** Ainda dá tempo de o cliente cancelar ou remarcar sozinho. */
+  canChange({ startsAt }: Pick<Appointment, "startsAt">): boolean {
+    return startsAt.getTime() - Date.now() >= this.hours.CHANGE_NOTICE_MINUTES * 60_000;
   }
 
   /** Quando são as próximas reuniões do cliente. */

@@ -174,7 +174,7 @@ O primeiro mostra um endereço para você entrar com a conta e grava o acesso no
 
 Com a agenda conectada, os lembretes começam sozinhos. Para desligá-los, use `REMINDERS_ENABLED=false` no `.env`. Quem marca com menos de 24 horas de antecedência recebe só o de 2 horas.
 
-Cada cliente pode ter até 2 reuniões futuras e precisa marcar com 2 horas de antecedência. Para mudar, use `MAX_MEETINGS_PER_CLIENT` e `MIN_NOTICE_HOURS` no `.env`.
+Cada cliente pode ter até 2 reuniões futuras e precisa marcar com 2 horas de antecedência. Pode cancelar ou remarcar sozinho até 30 minutos antes da reunião; depois disso, o bot chama a equipe. Para mudar, use `MAX_MEETINGS_PER_CLIENT`, `MIN_NOTICE_HOURS` e `CHANGE_NOTICE_MINUTES` no `.env`.
 
 Eventos de dia inteiro, como feriados, só bloqueiam a agenda se estiverem marcados como **Ocupado** no Google Calendar.
 

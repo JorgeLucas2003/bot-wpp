@@ -301,3 +301,25 @@ test("se a equipe mudou a reunião enquanto o cliente decidia, nada muda", async
   assert.deepEqual(await bot.booking.cancel(maria, slot.start), { ok: false, reason: "reuniao_nao_encontrada" });
   assert.equal(bot.google.active().length, 1);
 });
+
+/** Muda a regra para que faltem `minutes` minutos além (ou aquém, se negativo) do prazo. */
+async function withDeadline(startsAt: Date, minutes: number, run: () => Promise<void>) {
+  bot.env.CHANGE_NOTICE_MINUTES = (startsAt.getTime() - Date.now()) / 60_000 - minutes;
+  try {
+    await run();
+  } finally {
+    bot.env.CHANGE_NOTICE_MINUTES = 30;
+  }
+}
+
+test("depois do prazo, o cliente não cancela nem remarca sozinho", async () => {
+  assert.equal(bot.env.CHANGE_NOTICE_MINUTES, 30);
+  await booked();
+  const next = (await free())[3]!;
+  await withDeadline(slot.start, -1, async () => {
+    assert.deepEqual(await bot.booking.cancel(maria, slot.start), { ok: false, reason: "prazo_encerrado" });
+    assert.deepEqual(await move(next.start), { ok: false, reason: "prazo_encerrado" });
+  });
+  assert.equal(new Date(bot.google.active()[0]!.start.dateTime).getTime(), slot.start.getTime());
+  await withDeadline(slot.start, 1, async () => assert.deepEqual(await bot.booking.cancel(maria, slot.start), { ok: true }));
+});

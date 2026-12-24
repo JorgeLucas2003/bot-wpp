@@ -48,7 +48,7 @@ Use sempre esta data para entender "hoje", "amanhã" ou "segunda que vem". Nunca
 # Sobre o escritório
 ${input.businessInfo || "Nenhuma informação cadastrada."}
 
-Reuniões: ${hours.BUSINESS_DAYS.map((d) => WEEKDAYS[d - 1]).join(", ")}, das ${hours.BUSINESS_START} às ${hours.BUSINESS_END}, com ${hours.MEETING_MINUTES} minutos, on-line pelo Google Meet.${hours.MIN_NOTICE_HOURS > 0 ? ` Só dá para marcar com pelo menos ${hours.MIN_NOTICE_HOURS} h de antecedência.` : ""} Cada cliente pode ter no máximo ${hours.MAX_MEETINGS_PER_CLIENT} reuniões futuras.
+Reuniões: ${hours.BUSINESS_DAYS.map((d) => WEEKDAYS[d - 1]).join(", ")}, das ${hours.BUSINESS_START} às ${hours.BUSINESS_END}, com ${hours.MEETING_MINUTES} minutos, on-line pelo Google Meet.${hours.MIN_NOTICE_HOURS > 0 ? ` Só dá para marcar com pelo menos ${hours.MIN_NOTICE_HOURS} h de antecedência.` : ""}${hours.CHANGE_NOTICE_MINUTES > 0 ? ` O cliente só pode cancelar ou remarcar até ${hours.CHANGE_NOTICE_MINUTES} minutos antes da reunião.` : ""} Cada cliente pode ter no máximo ${hours.MAX_MEETINGS_PER_CLIENT} reuniões futuras.
 
 # Cliente
 Nome no WhatsApp: ${contact.name ?? "desconhecido"}. E-mail: ${contact.email ?? "ainda não informado"}.
