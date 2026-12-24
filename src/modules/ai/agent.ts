@@ -66,7 +66,7 @@ export class Agent {
       if (calls.length === 0) {
         const reply = answer.parts!.filter((p) => p.text && !p.thought).map((p) => p.text).join("").trim();
         if (!reply) throw new Error("a IA devolveu uma resposta vazia");
-        return toWhatsApp(reply);
+        return polish(reply);
       }
       // Devolvida sem alterações: o Gemini exige de volta a assinatura que vem junto.
       contents.push(answer);
@@ -111,9 +111,17 @@ export class Agent {
   }
 }
 
-/** O negrito do WhatsApp usa um asterisco só; a IA às vezes escreve dois, como em Markdown. */
-function toWhatsApp(text: string): string {
-  return text.replace(/\*\*(.+?)\*\*/g, "*$1*");
+// "Como te disse antes, ..." soa como bronca, e o prompt sozinho não impede a IA de escrever.
+const SCOLDING =
+  /\bcomo\s+(?:eu\s+)?(?:já\s+)?(?:(?:te|lhe)\s+)?(?:havia\s+)?(?:disse|dito|falei|falado|informei|informado|expliquei|explicado|mencionei|mencionado|comentei|comentado)(?:\s+(?:antes|anteriormente|acima))?\s*,\s*(\p{L})/giu;
+
+/** Acerta o que a IA costuma errar na forma: o tom de bronca e o negrito, que no WhatsApp usa um asterisco só. */
+function polish(text: string): string {
+  return text
+    .replace(SCOLDING, (_, next: string, at: number) =>
+      /(^|[.!?\n]\s*)$/.test(text.slice(0, at)) ? next.toUpperCase() : next,
+    )
+    .replace(/\*\*(.+?)\*\*/g, "*$1*");
 }
 
 /** Converte o histórico para o formato do Gemini, que espera começar pelo usuário e alternar os papéis. */

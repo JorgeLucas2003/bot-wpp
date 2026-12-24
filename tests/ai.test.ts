@@ -145,6 +145,19 @@ test("a IA não consegue marcar sem o cliente confirmar, nem insistindo no mesmo
   assert.ok(!bot.gemini.requests[0]!.system.includes("aguardando a confirmação"));
 });
 
+test("a IA não dá bronca em quem repete o pedido", async () => {
+  const cases = {
+    "Como te disse antes, o horário não está livre.": "O horário não está livre.",
+    "Oi! Como já mencionei, às 10h não dá.": "Oi! Às 10h não dá.",
+    "Poxa, como eu já havia informado, não dá.": "Poxa, não dá.",
+    "Como posso ajudar, Rita?": "Como posso ajudar, Rita?",
+  };
+  for (const [written, sent] of Object.entries(cases)) {
+    bot.gemini.brain = () => say(written);
+    assert.deepEqual(await send("oi"), [sent]);
+  }
+});
+
 test("o negrito em Markdown vira o negrito do WhatsApp", async () => {
   bot.gemini.brain = () => say("Dia **28/12**, às **09:00**. *Certo*?");
   assert.deepEqual(await send("oi"), ["Dia *28/12*, às *09:00*. *Certo*?"]);
