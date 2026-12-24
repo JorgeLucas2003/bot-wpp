@@ -8,6 +8,17 @@ export interface Turn {
   text: string;
   /** O que o bot já tinha entregado ao cliente quando ele escreveu. */
   delivered: string[];
+  /** O que o cliente escreveu nas últimas mensagens, com a de agora. */
+  said: string[];
+  /** O que a resposta precisa dizer, se a IA esquecer. Vale só o da última ferramenta usada. */
+  mustSay: MustSay[];
+  /** A agenda mostrou, neste turno, que o horário pedido não está livre. */
+  sawTaken: boolean;
+}
+
+export interface MustSay {
+  text: string;
+  alreadyIn(reply: string): boolean;
 }
 
 /** Texto que vai direto para o cliente e encerra o turno, sem passar pela redação da IA. */

@@ -57,10 +57,15 @@ export class BookingService {
     return freeSlots({ start, end }, await this.google.busy({ start, end }), this.hours);
   }
 
+  /** Como `available`, mas com os ocupados também. */
+  grid(from: Date, to: Date): Interval[] {
+    const start = new Date(Math.max(from.getTime(), this.earliestStart().getTime()));
+    return freeSlots({ start, end: to }, [], this.hours);
+  }
+
   /** Os horários da grade que começam de `from` a `to`, incluídos, livres ou não. */
   gridStarts(from: Date, to: Date): Date[] {
-    const start = new Date(Math.max(from.getTime(), this.earliestStart().getTime()));
-    return freeSlots({ start, end: this.endOf(to) }, [], this.hours).map((slot) => slot.start).filter((s) => s <= to);
+    return this.grid(from, this.endOf(to)).map((slot) => slot.start).filter((s) => s <= to);
   }
 
   /** Como `available`, mas `to` é o último início que serve, e não o fim da reunião. */

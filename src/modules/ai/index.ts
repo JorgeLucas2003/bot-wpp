@@ -51,7 +51,7 @@ export function createAi(deps: {
   const tools = [
     ...(booking
       ? [
-          consultarAgenda(booking, offered, env.TIMEZONE),
+          consultarAgenda(booking, waitlist, offered, env.TIMEZONE),
           agendarReuniao(db, booking, offered, confirmations, env.TIMEZONE),
           remarcarReuniao(booking, offered, confirmations, notifyTeam, env.TIMEZONE),
           cancelarReuniao(booking, confirmations, notifyTeam, env.TIMEZONE),
