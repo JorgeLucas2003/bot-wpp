@@ -44,6 +44,12 @@ export function consultarAgenda(booking: BookingService, offered: OfferedSlots, 
         const day = start.toFormat("yyyy-MM-dd (cccc)");
         days.set(day, [...(days.get(day) ?? []), start.toFormat("HH:mm")]);
       }
+      // O modelo tende a oferecer só o primeiro dia da lista, ou o mesmo dia de quem quer mudar de dia.
+      const taken = (await booking.upcomingStarts(contact.id)).map((s) => DateTime.fromJSDate(s, { zone: timezone }).toISODate());
+      const suggestions = [...days]
+        .filter(([day]) => !taken.includes(day.slice(0, 10)))
+        .slice(0, 3)
+        .map(([day, times]) => `${day} ${times[0]}`);
       const wanted = horario_pedido ? parseLocal(horario_pedido, timezone)?.toMillis() : undefined;
       return {
         ...(wanted !== undefined && {
@@ -52,10 +58,11 @@ export function consultarAgenda(booking: BookingService, offered: OfferedSlots, 
             DateTime.fromJSDate(start, { zone: timezone }).toFormat("yyyy-MM-dd'T'HH:mm"),
           ),
         }),
+        ...(wanted === undefined && suggestions.length > 1 && { sugestoes_em_dias_diferentes: suggestions }),
         horarios_livres: Object.fromEntries(days),
         total: slots.length,
         detalhes:
-          "Reuniões só começam nos horários listados. Se o cliente pediu um que não está na lista, diga que ele não " +
+          "Reuniões só começam nos horários listados. Se o cliente não disse dia nem horário, ofereça sugestoes_em_dias_diferentes. Se o cliente pediu um que não está na lista, diga que ele não " +
           "está disponível, com gentileza e sem dizer que está ocupado, e ofereça os de mais_proximos_do_pedido, que vêm do mais perto ao mais longe.",
       };
     },

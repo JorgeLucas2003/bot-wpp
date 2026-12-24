@@ -16,6 +16,8 @@ export class FakeGoogle {
   readonly events = new Map<string, StoredEvent>();
   /** Próxima criação: "before" falha sem criar; "after" cria, mas a resposta se perde. */
   failNextCreate: "before" | "after" | null = null;
+  /** Próxima mudança ou exclusão: "before" falha sem fazer; "after" faz, mas a resposta se perde. */
+  failNextChange: "before" | "after" | null = null;
   /** Recusa a leitura de eventos. */
   unavailable = false;
   calendarError: string | null = null;
@@ -73,8 +75,15 @@ export class FakeGoogle {
       if (this.unavailable) return fail(403, "forbidden");
       const event = this.events.get(match[1] ?? "");
       if (!event) return fail(404, "notFound");
-      if (req.method === "DELETE") {
-        event.status = "cancelled";
+      if (req.method === "DELETE" || req.method === "PATCH") {
+        const changes = req.method === "PATCH" ? await readJson(req) : { status: "cancelled" };
+        if (event.status === "cancelled") return fail(410, "deleted");
+        const failure = this.failNextChange;
+        this.failNextChange = null;
+        if (failure === "before") return fail(403, "forbidden");
+        Object.assign(event, changes);
+        if (failure === "after") return fail(403, "forbidden");
+        if (req.method === "PATCH") return send(200, event);
         res.writeHead(204).end();
         return;
       }

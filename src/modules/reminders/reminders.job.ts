@@ -115,6 +115,6 @@ function reminderText(appointment: Appointment, timezone: string): string {
     `Assunto: ${appointment.subject}`,
     ...(appointment.meetUrl ? [`Link: ${appointment.meetUrl}`] : []),
     "",
-    "Se precisar remarcar, é só responder por aqui.",
+    "Se precisar remarcar ou cancelar, é só responder por aqui.",
   ].join("\n");
 }

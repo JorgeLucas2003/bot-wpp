@@ -3,7 +3,7 @@ import { DateTime } from "luxon";
 import type { Env } from "../../config/env.js";
 import type { Interval } from "./slots.js";
 
-// O mínimo necessário: criar e ler eventos, e saber o que está ocupado.
+// O mínimo necessário: criar, mudar e ler eventos, e saber o que está ocupado.
 export const GOOGLE_SCOPES = [
   "https://www.googleapis.com/auth/calendar.events",
   "https://www.googleapis.com/auth/calendar.freebusy",
@@ -28,6 +28,8 @@ export interface CalendarEvent extends Interval {
 export function isGoogleConfigured(config: GoogleConfig): boolean {
   return Boolean(config.GOOGLE_CLIENT_ID && config.GOOGLE_CLIENT_SECRET && config.GOOGLE_REFRESH_TOKEN);
 }
+
+const isGone = (error: unknown) => [404, 410].includes((error as { status?: number }).status ?? 0);
 
 export class GoogleCalendarClient {
   private readonly api: calendar_v3.Calendar;
@@ -93,13 +95,31 @@ export class GoogleCalendarClient {
       const { data } = await this.api.events.get({ calendarId: this.calendarId, eventId });
       return data.status === "cancelled" ? null : this.toEvent(data);
     } catch (error) {
-      if ([404, 410].includes((error as { status?: number }).status ?? 0)) return null;
+      if (isGone(error)) return null;
       throw error;
     }
   }
 
+  /** Muda o horário. O link do Meet continua o mesmo, e o convidado é avisado por e-mail. */
+  async move(eventId: string, { start, end }: Interval): Promise<CalendarEvent> {
+    // `date: null` desfaz um evento que alguém tenha transformado em dia inteiro.
+    const time = (at: Date) => ({ dateTime: at.toISOString(), timeZone: this.timezone, date: null });
+    const { data } = await this.api.events.patch({
+      calendarId: this.calendarId,
+      eventId,
+      sendUpdates: "all",
+      requestBody: { start: time(start), end: time(end) },
+    });
+    return this.toEvent(data);
+  }
+
+  /** Apaga o evento, e o convidado é avisado por e-mail. Se ele já não existe, não há o que fazer. */
   async remove(eventId: string): Promise<void> {
-    await this.api.events.delete({ calendarId: this.calendarId, eventId, sendUpdates: "all" });
+    try {
+      await this.api.events.delete({ calendarId: this.calendarId, eventId, sendUpdates: "all" });
+    } catch (error) {
+      if (!isGone(error)) throw error;
+    }
   }
 
   private toEvent(data: calendar_v3.Schema$Event): CalendarEvent {
