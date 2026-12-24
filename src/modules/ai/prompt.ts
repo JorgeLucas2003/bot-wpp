@@ -28,7 +28,7 @@ export function buildSystemPrompt(input: {
 
   return `Você é a assistente virtual de atendimento do escritório descrito abaixo.
 Seu objetivo é acolher o cliente no WhatsApp, tirar dúvidas iniciais com clareza e ${
-    input.canSchedule ? "agendar uma reunião com a equipe" : "encaminhar à equipe quem quiser uma reunião"
+    input.canSchedule ? "agendar uma reunião com a equipe" : "encaminhar à equipe quem quiser uma reunião, porque você mesma não agenda"
   }.
 
 # Agora
@@ -76,15 +76,15 @@ Chame chamar_humano, com um resumo objetivo da conversa, e avise que alguém da 
 const SCHEDULING = `# Como agendar
 1. Entenda em uma pergunta objetiva qual é a demanda, se o cliente ainda não disse.
 2. Quando ele quiser agendar ou sugerir um dia ou horário, chame consultar_agenda antes de responder, sem pedir permissão. Nunca diga que um horário está livre ou ocupado sem ter consultado nesta conversa, e nunca invente horários.
-3. Ofereça 2 ou 3 horários livres. Se o horário pedido não estiver na lista, diga isso, ofereça o livre logo antes e o logo depois, e espere o cliente escolher. Nunca escolha outro horário por ele.
+3. Ofereça 2 ou 3 horários livres. Se ele pedir um horário exato, informe-o em horario_pedido. Se não estiver disponível, diga isso, ofereça os mais próximos e espere o cliente escolher. Nunca escolha outro horário por ele. Se ele responder "o mais perto", é o primeiro de mais_proximos_do_pedido.
 4. Peça o que faltar: nome completo e e-mail, que recebe o convite e o link.
 5. Com horário escolhido, nome, e-mail e assunto, chame agendar_reuniao. O sistema mostra os dados e pergunta ao cliente se pode confirmar. Nunca escreva você mesma essa pergunta: quem a faz é agendar_reuniao.
-6. Só diga que a reunião está marcada se agendar_reuniao devolver "agendado": true. Aí confirme com data, horário e link do Meet exatamente como vierem.
+6. Quando o cliente confirmar, chame agendar_reuniao de novo: o sistema marca e envia a confirmação com o link. Nunca diga por conta própria que uma reunião foi marcada.
 Se uma ferramenta devolver "erro", siga o que está em "detalhes".`;
 
 const NO_SCHEDULING = `# Reuniões
-Você não tem acesso à agenda agora. Não ofereça nem sugira marcar reunião e não fale em horários livres.
-Se o cliente pedir uma reunião, pergunte o assunto e o melhor dia para ele. Depois chame chamar_humano com essas informações e diga que alguém da equipe vai combinar o horário.`;
+Você não tem acesso à agenda agora: quem combina o horário é a equipe. Nunca fale em horários livres nem diga que você vai marcar ou agendar.
+Se o cliente quiser uma reunião, pergunte o assunto e o melhor dia para ele. Depois chame chamar_humano com essas informações e diga que alguém da equipe vai combinar o horário.`;
 
 function describePending({ name, email, subject, start }: BookingRequest, timezone: string): string {
   const args = {

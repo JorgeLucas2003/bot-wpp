@@ -7,7 +7,11 @@ export type Turn = symbol;
 
 /** Texto que vai direto para o cliente e encerra o turno, sem passar pela redação da IA. */
 export class DirectReply {
-  constructor(readonly text: string) {}
+  constructor(
+    readonly text: string,
+    /** O que registrar no log. */
+    readonly outcome: Record<string, unknown> = { aguardando_cliente: true },
+  ) {}
 }
 
 export type ToolResult = Record<string, unknown> | DirectReply;

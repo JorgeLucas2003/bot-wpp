@@ -19,7 +19,7 @@ export function agendarReuniao(
       "Cria a reunião na agenda, com link do Google Meet, e envia o convite por e-mail. " +
       "Use depois de consultar_agenda, assim que tiver o horário, o nome e o e-mail. " +
       "A primeira chamada não agenda: o sistema mostra os dados ao cliente e pergunta se pode confirmar. " +
-      "Quando ele disser que sim, chame de novo com os mesmos dados. Se ele mudar algum dado, chame com o dado novo.",
+      "Quando ele disser que sim, chame de novo com os mesmos dados, e o sistema envia a confirmação com o link. Se ele mudar algum dado, chame com o dado novo.",
     parameters: z.object({
       nome: z.string().trim().min(2).describe("Nome completo do cliente"),
       email: z.email().describe("E-mail informado pelo cliente"),
@@ -51,12 +51,12 @@ export function agendarReuniao(
       }
       await db.contact.update({ where: { id: contact.id }, data: { name: nome, email } });
       const { startsAt, meetUrl } = result.appointment;
-      return {
-        agendado: true,
-        quando: formatDateTime(startsAt, timezone),
-        link_meet: meetUrl ?? "será enviado no convite por e-mail",
-        convite_enviado_para: email,
-      };
+      // Também escrito aqui, para o link nunca faltar nem sair errado.
+      return new DirectReply(
+        `Reunião marcada! ✅\n\n*Quando:* ${formatDateTime(startsAt, timezone)}\n` +
+          `*Link do Google Meet:* ${meetUrl ?? "vai no convite por e-mail"}\n\nO convite foi enviado para ${email}. Até lá!`,
+        { agendado: true },
+      );
     },
   });
 }

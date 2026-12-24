@@ -65,7 +65,6 @@ test("consulta, combina com o cliente e agenda", async () => {
   bot.gemini.brain = (r) => {
     const result = lastResult(r);
     if (result?.name === "consultar_agenda") return say(`Tenho ${(chosen = pick(r))}`);
-    if (result) return say(`Marcado! ${result.response.link_meet}`);
     return lastText(r).includes("marcar") ? use("consultar_agenda", period()) : use("agendar_reuniao", booking(chosen));
   };
   await send("quero marcar uma reunião");
@@ -73,7 +72,7 @@ test("consulta, combina com o cliente e agenda", async () => {
   assert.match(question!, /Quando:\*.*\n\*Nome:\* Maria Silva\n\*E-mail:\* maria@example\.com\n\*Assunto:\* Consulta\n\nPosso confirmar\?$/);
   assert.equal(await bot.db.appointment.count(), 0);
   const [confirmation] = await send("sim");
-  assert.match(confirmation!, /^Marcado! https:\/\/meet\.google\.com/);
+  assert.match(confirmation!, /^Reunião marcada![^]*Meet:\* https:\/\/meet\.google\.com[^]*maria@example\.com/);
 
   const [appointment] = await bot.db.appointment.findMany({ include: { contact: true } });
   assert.equal(appointment!.contact.phone, CLIENT);
@@ -83,6 +82,19 @@ test("consulta, combina com o cliente e agenda", async () => {
   bot.gemini.brain = () => say("ok");
   await send("obrigada");
   assert.match(bot.gemini.requests.at(-1)!.system, /Próximas reuniões:\n- .*: Consulta/);
+});
+
+test("a agenda diz quais são os horários livres mais próximos do pedido", async () => {
+  const monday = today().plus({ weeks: 1 }).startOf("week").toISODate()!;
+  let result: any;
+  bot.gemini.brain = (r) => {
+    result = lastResult(r)?.response;
+    if (result) return say("ok");
+    return use("consultar_agenda", { data_inicio: monday, data_fim: monday, horario_pedido: `${monday}T10:00` });
+  };
+  await send("segunda às 10h");
+  assert.equal(result.horario_pedido_disponivel, false);
+  assert.deepEqual(result.mais_proximos_do_pedido, [`${monday}T09:45`, `${monday}T10:30`]);
 });
 
 test("IA que inventa um horário sem consultar é barrada", async () => {
@@ -106,7 +118,6 @@ test("a IA não consegue marcar sem o cliente confirmar, nem insistindo no mesmo
     const result = lastResult(r);
     if (!result && !start) return use("consultar_agenda", period());
     if (result?.name === "consultar_agenda") start = pick(r);
-    if (result?.name === "agendar_reuniao") return say(`Marcado: ${result.response.agendado}`);
     const call = { ...booking(start), email };
     return [...use("agendar_reuniao", call), ...use("agendar_reuniao", call)];
   };

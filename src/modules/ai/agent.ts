@@ -89,7 +89,7 @@ export class Agent {
       const tool = this.tools.get(call.name ?? "");
       const response = tool ? await tool.run(call.args, contact, turn) : { erro: "ferramenta_inexistente" };
       const outcome =
-        response instanceof DirectReply ? { aguardando_cliente: true } : { erro: response.erro, agendado: response.agendado };
+        response instanceof DirectReply ? response.outcome : { erro: response.erro };
       this.log.info({ tool: call.name, ...outcome }, "ferramenta usada");
       return response;
     } catch (err) {
