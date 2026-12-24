@@ -44,6 +44,7 @@ const booking = (start: string) => ({
   email: "maria@example.com",
   data_hora_inicio: start,
   assunto: "Consulta",
+  trecho_do_assunto: "imposto",
 });
 /** O último horário livre devolvido por consultar_agenda, como a IA o escreveria. */
 function pick(request: GeminiRequest): string {
@@ -69,7 +70,7 @@ test("consulta, combina com o cliente e agenda", async () => {
     if (result?.name === "consultar_agenda") return say(`Tenho ${(chosen = pick(r))}`);
     return lastText(r).includes("marcar") ? use("consultar_agenda", period()) : use("agendar_reuniao", booking(chosen));
   };
-  await send("quero marcar uma reunião");
+  await send("quero marcar uma reunião sobre imposto");
   const [question] = await send("Maria Silva, maria@example.com");
   assert.match(question!, /Quando:\*.*\n\*Nome:\* Maria Silva\n\*E-mail:\* maria@example\.com\n\*Assunto:\* Consulta\n\nPosso confirmar\?$/);
   assert.equal(await bot.db.appointment.count(), 0);
@@ -138,7 +139,7 @@ test("a IA não consegue marcar sem o cliente confirmar, nem insistindo no mesmo
     const call = { ...booking(start), email };
     return [...use("agendar_reuniao", call), ...use("agendar_reuniao", call)];
   };
-  const [first] = await send("marca o último horário, Maria Silva, maria@example.com");
+  const [first] = await send("marca o último horário, é sobre imposto, Maria Silva, maria@example.com");
   assert.match(first!, /maria@example\.com[^]*Posso confirmar\?$/);
   assert.equal(bot.google.active().length, 0);
 
@@ -190,7 +191,7 @@ test("horário tomado entre a consulta e a confirmação é recusado", async () 
     refusal = result.response;
     return say("ok");
   };
-  await send("quero marcar");
+  await send("quero marcar, é sobre imposto");
   const at = DateTime.fromISO(start, { zone: "America/Recife" });
   bot.google.addEvent("Outro", at.toJSDate(), at.plus({ minutes: 45 }).toJSDate());
   await send("sim");
@@ -247,7 +248,7 @@ async function askToConfirm(): Promise<string> {
     if (lastResult(r)?.name === "consultar_agenda") start = pick(r);
     return start ? use("agendar_reuniao", booking(start)) : use("consultar_agenda", period());
   };
-  const [question] = await send("quero o último horário");
+  const [question] = await send("quero o último horário, para falar de imposto");
   return question!;
 }
 
@@ -748,4 +749,91 @@ test("a IA exige o número do administrador e recusa o número de exemplo", () =
   assert.throws(() => parseEnv(base), /ADMIN_WHATSAPP/);
   assert.throws(() => parseEnv({ ...base, ADMIN_WHATSAPP: "5581999999999" }), /número de exemplo/);
   assert.ok(parseEnv({ ...base, ADMIN_WHATSAPP: ADMIN }));
+});
+
+/** Uma segunda-feira daqui a uma semana ou mais. */
+const monday = () => today().plus({ weeks: 1 }).startOf("week");
+const fillDay = (day: DateTime) => bot.google.addEvent("Ocupado", day.startOf("day").toJSDate(), day.endOf("day").toJSDate());
+
+test("um horário livre nunca parece ocupado, mesmo que a IA consulte um período curto demais", async () => {
+  const day = monday().toISODate()!;
+  for (const args of [
+    { data_inicio: `${day}T09:00`, data_fim: `${day}T09:00` },
+    { data_inicio: `${day}T09:00`, data_fim: `${day}T09:30` },
+    { data_inicio: `${day}T09:00`, data_fim: `${day}T09:30`, horario_pedido: `${day}T09:00` },
+    { data_inicio: day, data_fim: day, horario_pedido: `${day}T09:00` },
+  ]) {
+    let result: any;
+    bot.gemini.brain = (r) => ((result = lastResult(r)?.response) ? say("Está livre!") : use("consultar_agenda", args));
+    assert.deepEqual(await send("e segunda às 9h?"), ["Está livre!"]);
+    assert.equal(result.horario_pedido_disponivel, true, JSON.stringify(args));
+    assert.equal(result.fila_de_espera, undefined);
+  }
+});
+
+test("com o dia cheio, o cliente sempre recebe outros dias e a opção de esperar, uma vez só", async () => {
+  const day = monday();
+  fillDay(day);
+  const consult = () => use("consultar_agenda", { data_inicio: day.toISODate()!, data_fim: day.toISODate()!, horario_pedido: `${day.toISODate()}T09:00` });
+  const answer = (text: string) => (bot.gemini.brain = (r) => (lastResult(r) ? say(text) : consult()));
+
+  answer("Poxa, segunda às 09:00 não dá. Prefere outro dia?");
+  const [full] = await send("segunda às 9h");
+  const next = [1, 2, 3].map((n) => `${day.plus({ days: n }).toFormat("dd/MM")}, 09:00`);
+  for (const option of next) assert.ok(full!.includes(option), full);
+  assert.match(full!, /também posso te avisar por aqui se vagar\.$/);
+
+  // Já ofereceu esperar: não repete. E, se a IA disser um dos dias, a lista não sai de novo.
+  answer("Segunda não dá, mas posso na terça às 9h.");
+  assert.deepEqual(await send("tem certeza?"), ["Segunda não dá, mas posso na terça às 9h."]);
+});
+
+test("com o horário ocupado, oferece os mais próximos do mesmo dia", async () => {
+  const at = monday().set({ hour: 9 });
+  bot.google.addEvent("Ocupado", at.toJSDate(), at.plus({ minutes: 45 }).toJSDate());
+  const day = at.toISODate()!;
+  const consult = () => use("consultar_agenda", { data_inicio: day, data_fim: day, horario_pedido: `${day}T09:00` });
+  bot.gemini.brain = (r) => (lastResult(r) ? say("Às 9h não dá.") : consult());
+  assert.match((await send("segunda às 9h"))[0]!, /^Às 9h não dá\.\n\nTenho estes horários livres:\n• .*, 09:45\n• .*, 10:30\n\nSe preferir esperar/);
+  bot.gemini.brain = (r) => (lastResult(r) ? say("Às 9h não dá, mas consigo 9h45. Se vagar, posso avisar.") : consult());
+  assert.deepEqual(await send("segunda às 9h"), ["Às 9h não dá, mas consigo 9h45. Se vagar, posso avisar."]);
+});
+
+test("a IA não consegue dizer que outra pessoa pegou um horário livre", async () => {
+  const day = monday().toISODate()!;
+  const lie = "Poxa, o horário das 09:00 acabou de ser preenchido por outra pessoa.";
+  const consult = () => use("consultar_agenda", { data_inicio: day, data_fim: day, horario_pedido: `${day}T09:00` });
+
+  bot.gemini.brain = (r) => (lastResult(r) ? say("Está livre! Qual é o seu nome?") : lastText(r).startsWith("[Sistema]") ? consult() : say(lie));
+  assert.deepEqual(await send("e segunda às 9h?"), ["Está livre! Qual é o seu nome?"]);
+  bot.gemini.brain = () => say(lie);
+  assert.match((await send("tem certeza?"))[0]!, /^Desculpe, me confundi/);
+
+  // Quando a agenda mostra isso mesmo, a resposta passa.
+  fillDay(monday());
+  bot.gemini.brain = (r) => (lastResult(r) ? say(lie) : consult());
+  assert.ok((await send("segunda às 9h"))[0]!.startsWith(lie));
+  bot.gemini.brain = () => say("Outra pessoa da equipe vai falar com você.");
+  assert.deepEqual(await send("ok"), ["Outra pessoa da equipe vai falar com você."]);
+});
+
+test("a IA não inventa o assunto: ele vem do cliente, ou o bot pergunta uma vez", async () => {
+  let start = "";
+  let quote: string | undefined;
+  let refusal: any;
+  bot.gemini.brain = (r) => {
+    const result = lastResult(r);
+    if (!result && !start) return use("consultar_agenda", period());
+    if (result?.name === "agendar_reuniao") return (refusal = result.response), say("Qual é o assunto da reunião?");
+    if (result) start = pick(r);
+    return use("agendar_reuniao", { ...booking(start), assunto: "Organização financeira", trecho_do_assunto: quote });
+  };
+  for (quote of [undefined, "organização financeira", "quero uma reunião segunda às 9h"]) {
+    await bot.db.message.deleteMany(); // sem a pergunta anterior no histórico
+    refusal = null;
+    assert.deepEqual(await send("Quero uma reunião segunda às 9h"), ["Qual é o assunto da reunião?"]);
+    assert.equal(refusal.erro, "assunto_nao_informado");
+  }
+  // Depois de perguntar uma vez, aceita o que vier.
+  assert.match((await send("pode ser geral"))[0]!, /Posso confirmar\?$/);
 });

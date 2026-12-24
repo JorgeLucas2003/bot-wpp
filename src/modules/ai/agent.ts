@@ -76,16 +76,28 @@ export class Agent {
     const turn: Turn = {
       text,
       delivered: history.filter((m) => m.role === "BOT" && m.createdAt < receivedAt).map((m) => m.content),
+      said: [...history.filter((m) => m.role === "CLIENT").map((m) => m.content), text],
+      mustSay: [],
+      sawTaken: false,
     };
     const declarations = [...this.tools.values()].map((tool) => tool.declaration);
 
+    let corrected = false;
     for (let step = 0; step < MAX_STEPS; step++) {
       const answer = await this.gemini.generate(system, contents, declarations);
       const calls = answer.parts!.flatMap((part) => part.functionCall ?? []);
       if (calls.length === 0) {
         const reply = answer.parts!.filter((p) => p.text && !p.thought).map((p) => p.text).join("").trim();
         if (!reply) throw new Error("a IA devolveu uma resposta vazia");
-        return polish(reply);
+        if (this.booking && !turn.sawTaken && SOMEONE_TOOK_IT.test(reply)) {
+          this.log.warn({ corrected }, "a IA disse que o horário foi ocupado sem ter visto isso");
+          if (corrected) return MISTAKEN_REPLY;
+          corrected = true;
+          contents.push(answer, { role: "user", parts: [{ text: CHECK_AGAIN }] });
+          continue;
+        }
+        const missing = turn.mustSay.filter((m) => !m.alreadyIn(reply)).map((m) => m.text);
+        return [polish(reply), ...missing].join("\n\n");
       }
       // Devolvida sem alterações: o Gemini exige de volta a assinatura que vem junto.
       contents.push(answer);
@@ -106,10 +118,14 @@ export class Agent {
   private async runTool(call: FunctionCall, contact: Contact, turn: Turn): Promise<ToolResult> {
     try {
       const tool = this.tools.get(call.name ?? "");
+      turn.mustSay = [];
       const response = tool ? await tool.run(call.args, contact, turn) : { erro: "ferramenta_inexistente" };
       const outcome =
         response instanceof DirectReply ? response.outcome : { erro: response.erro };
+      if (outcome.erro === "horario_ocupado") turn.sawTaken = true;
       this.log.info({ tool: call.name, ...outcome }, "ferramenta usada");
+      // Tem dados do cliente: só aparece no simulador, com DETALHES=1.
+      this.log.trace({ tool: call.name, args: call.args, response }, "detalhes da ferramenta");
       return response;
     } catch (err) {
       this.log.error({ err, tool: call.name }, "a ferramenta falhou");
@@ -133,6 +149,14 @@ export class Agent {
     }
   }
 }
+
+// O modelo já disse que "outra pessoa pegou" um horário livre, e insistiu quando o cliente duvidou.
+const SOMEONE_TOOK_IT =
+  /\boutr[ao] (?:pessoa|cliente)\b(?! d[ao] (?:equipe|escritório))|\b(?:acabou (?:de ser|sendo)|foi|já foi) (?:preenchid|ocupad|reservad|agendad|pego)/i;
+const CHECK_AGAIN =
+  "[Sistema] Você escreveu que o horário foi ocupado, mas a agenda não mostrou isso agora. Essa resposta não foi enviada. " +
+  "Chame consultar_agenda com horario_pedido e responda ao cliente só com o que ela devolver. Não mencione este aviso.";
+const MISTAKEN_REPLY = "Desculpe, me confundi com os horários. Pode me dizer de novo qual dia e horário você prefere?";
 
 // "Como te disse antes, ..." soa como bronca, e o prompt sozinho não impede a IA de escrever.
 const SCOLDING =

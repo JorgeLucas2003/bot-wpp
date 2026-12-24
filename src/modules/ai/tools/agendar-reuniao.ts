@@ -4,6 +4,7 @@ import { formatDateTime, parseLocal } from "../../../lib/time.js";
 import type { BookingRefusal, BookingService } from "../../calendar/booking.service.js";
 import type { Confirmations } from "./confirmations.js";
 import type { OfferedSlots } from "./offered-slots.js";
+import { subjectIsFromClient } from "./subject.js";
 import { defineTool, DirectReply, type Tool } from "./tool.js";
 
 export const REFUSALS: Partial<Record<BookingRefusal, string>> = {
@@ -31,9 +32,10 @@ export function agendarReuniao(
       nome: z.string().trim().min(2).describe("Nome completo do cliente"),
       email: z.email().describe("E-mail informado pelo cliente"),
       data_hora_inicio: z.string().describe("Início da reunião: AAAA-MM-DDTHH:MM, no horário do escritório"),
-      assunto: z.string().trim().min(3).max(200).describe("Assunto, em poucas palavras"),
+      assunto: z.string().trim().min(3).max(200).describe("Assunto, em poucas palavras, só com o que o cliente disse. Se ele não disse, pergunte antes"),
+      trecho_do_assunto: z.string().optional().describe("Cópia exata das palavras do cliente que dizem o assunto. Vazio se ele não disse"),
     }),
-    async run({ nome, email, data_hora_inicio, assunto }, contact, turn) {
+    async run({ nome, email, data_hora_inicio, assunto, trecho_do_assunto }, contact, turn) {
       const start = parseLocal(data_hora_inicio, timezone)?.toJSDate();
       if (!start) return { erro: "data_invalida", detalhes: "Use AAAA-MM-DDTHH:MM." };
       // A regra "nunca inventar disponibilidade" é garantida aqui, não só no prompt.
@@ -42,6 +44,14 @@ export function agendarReuniao(
       }
 
       if (await booking.atLimit(contact.id)) return { erro: "limite_de_reunioes", detalhes: REFUSALS.limite_de_reunioes };
+
+      // Sem isto, a IA preenchia o assunto com um serviço qualquer do escritório.
+      if (confirmations.pending(contact.id)?.kind !== "agendar" && !subjectIsFromClient(trecho_do_assunto ?? "", turn)) {
+        return {
+          erro: "assunto_nao_informado",
+          detalhes: 'O cliente ainda não disse do que quer tratar. Pergunte agora, em uma frase: "Qual é o assunto da reunião?" Não sugira um. Se ele já respondeu, chame de novo com o trecho exato.',
+        };
+      }
 
       const request = { name: nome, email, subject: assunto, start };
       // Escrita pelo código, e não pela IA, para o cliente sempre ver exatamente o que será marcado.

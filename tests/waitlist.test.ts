@@ -150,7 +150,7 @@ test("pela conversa: a IA vê que está cheio, põe na fila, e depois do aviso m
     result = lastResult(r)!.response;
     return say("Está cheio. Quer que eu avise se vagar?");
   };
-  await send("quero o primeiro horário");
+  await send("quero o primeiro horário, sobre imposto");
   assert.match(result.fila_de_espera, /entrar_na_fila/);
 
   bot.gemini.brain = (r) => (lastResult(r) ? say("Você está na fila.") : use("entrar_na_fila", { data_inicio: local(slot), data_fim: local(slot) }));
@@ -163,7 +163,7 @@ test("pela conversa: a IA vê que está cheio, põe na fila, e depois do aviso m
   assert.equal(await run(), 1);
   await settle();
   bot.gemini.requests.length = 0;
-  const args = { nome: "Maria Silva", email: "maria@example.com", data_hora_inicio: local(slot), assunto: "Consulta" };
+  const args = { nome: "Maria Silva", email: "maria@example.com", data_hora_inicio: local(slot), assunto: "Consulta", trecho_do_assunto: "imposto" };
   bot.gemini.brain = (r) => (lastResult(r)?.name === "consultar_agenda" ? use("agendar_reuniao", args) : consult());
   assert.match((await send("quero!"))[0]!, /Posso confirmar\?$/);
   assert.ok(bot.gemini.requests[0]!.system.includes(`O sistema avisou que vagou`));
@@ -178,9 +178,9 @@ test("um sim ao aviso da fila não confirma uma pergunta antiga", async () => {
   const slot = starts[0]!;
   await bot.booking.cancel(owner, starts[1]!);
   const day = local(slot).slice(0, 10);
-  const old = { nome: "Maria Silva", email: "maria@example.com", data_hora_inicio: local(starts[1]!), assunto: "Consulta" };
+  const old = { nome: "Maria Silva", email: "maria@example.com", data_hora_inicio: local(starts[1]!), assunto: "Consulta", trecho_do_assunto: "imposto" };
   bot.gemini.brain = (r) => (lastResult(r) ? use("agendar_reuniao", old) : use("consultar_agenda", { data_inicio: day, data_fim: day }));
-  assert.match((await send("quero marcar"))[0]!, /Posso confirmar\?$/);
+  assert.match((await send("quero marcar, é sobre imposto"))[0]!, /Posso confirmar\?$/);
   const { id } = await bot.db.contact.findUniqueOrThrow({ where: { phone: CLIENT } });
   await bot.waitlist!.join(id, slot, slot);
   await bot.booking.cancel(owner, slot);
