@@ -16,6 +16,8 @@ export class FakeGoogle {
   readonly events = new Map<string, StoredEvent>();
   /** Próxima criação: "before" falha sem criar; "after" cria, mas a resposta se perde. */
   failNextCreate: "before" | "after" | null = null;
+  /** Recusa a leitura de eventos. */
+  unavailable = false;
   calendarError: string | null = null;
   private server!: Server;
 
@@ -68,6 +70,7 @@ export class FakeGoogle {
         return send(200, event);
       }
 
+      if (this.unavailable) return fail(403, "forbidden");
       const event = this.events.get(match[1] ?? "");
       if (!event) return fail(404, "notFound");
       if (req.method === "DELETE") {

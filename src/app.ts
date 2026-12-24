@@ -32,7 +32,7 @@ export interface AppDeps {
 export function createApp({ env, db, log, gemini, booking, businessInfo }: AppDeps): App {
   const evolution = new EvolutionClient(env);
   const ai = gemini && createAi({ env, db, evolution, gemini, booking, businessInfo, log });
-  const conversation = new ConversationService(db, evolution, ai?.buildReply ?? echoReply, env, log, ai?.transcribe);
+  const conversation = new ConversationService(db, evolution, ai?.buildReply ?? echoReply, env, log, ai);
   const reminders =
     booking && new RemindersJob(db, booking, (contactId, text) => conversation.send(contactId, text), env, log);
 

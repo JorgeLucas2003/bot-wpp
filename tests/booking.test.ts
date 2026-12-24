@@ -125,3 +125,44 @@ test("agenda inacessível dá erro, em vez de parecer toda livre", async () => {
     bot.google.calendarError = null;
   }
 });
+
+test("cada cliente tem um limite de reuniões futuras, e as canceladas não contam", async () => {
+  const slots = await free();
+  const first = await booked(maria, slots[0]!.start);
+  await booked(maria, slots[1]!.start);
+  assert.deepEqual(await book(maria, slots[2]!.start), { ok: false, reason: "limite_de_reunioes" });
+  await booked(joao, slots[2]!.start);
+
+  bot.google.cancel(first.googleEventId);
+  await bot.booking.syncUpcoming(maria);
+  await booked(maria, slots[3]!.start);
+});
+
+test("respeita a antecedência mínima ao oferecer e ao marcar", async () => {
+  const start = slot.start;
+  bot.env.MIN_NOTICE_HOURS = (start.getTime() - Date.now()) / 3_600_000 + 0.1;
+  try {
+    assert.ok((await free()).every((s) => s.start > start));
+    assert.deepEqual(await book(maria, start), { ok: false, reason: "pouca_antecedencia" });
+  } finally {
+    bot.env.MIN_NOTICE_HOURS = 2;
+  }
+});
+
+test("evento transformado em dia inteiro fica na data certa", async () => {
+  const appointment = await booked();
+  const event = bot.google.events.get(appointment.googleEventId)! as any;
+  event.start = event.end = { date: "2027-03-10" };
+  assert.equal((await bot.booking.sync(appointment)).startsAt.toISOString(), "2027-03-10T03:00:00.000Z");
+});
+
+test("se o Google não responder, a reunião fica como estava", async () => {
+  const appointment = await booked();
+  bot.google.unavailable = true;
+  try {
+    await bot.booking.syncUpcoming();
+  } finally {
+    bot.google.unavailable = false;
+  }
+  assert.equal((await bot.db.appointment.findUnique({ where: { id: appointment.id } }))!.status, "CONFIRMED");
+});

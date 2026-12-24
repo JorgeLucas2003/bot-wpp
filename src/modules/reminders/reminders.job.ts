@@ -35,6 +35,8 @@ export class RemindersJob {
     if (this.running) return 0; // a rodada anterior ainda não terminou
     this.running = true;
     try {
+      // Todas, e não só as próximas: uma reunião distante pode ter sido antecipada na agenda.
+      await this.booking.syncUpcoming(undefined, now);
       const upcoming = await this.db.appointment.findMany({
         where: {
           status: "CONFIRMED",

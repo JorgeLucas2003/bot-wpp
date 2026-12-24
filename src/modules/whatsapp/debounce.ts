@@ -14,9 +14,13 @@ export class Debouncer {
     private readonly log: Logger,
   ) {}
 
-  schedule(key: string): void {
+  schedule(key: string, delayMs = this.delayMs): void {
     clearTimeout(this.timers.get(key));
-    this.timers.set(key, setTimeout(() => this.fire(key), this.delayMs));
+    this.timers.set(key, setTimeout(() => this.fire(key), delayMs));
+  }
+
+  isScheduled(key: string): boolean {
+    return this.timers.has(key);
   }
 
   /** Espera até não haver nada agendado nem em andamento. */

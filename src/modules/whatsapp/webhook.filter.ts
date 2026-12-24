@@ -80,6 +80,11 @@ function readContent(raw: Content): { type: MessageType; content: string } | nul
   return { type: "OTHER", content: typeof caption === "string" && caption ? `${label} ${caption}` : label };
 }
 
+/** O cliente escolhe o próprio nome, que vai para as instruções da IA: uma linha só, e curta. */
+function cleanName(name: string | null | undefined): string | null {
+  return name?.replace(/\s+/g, " ").trim().slice(0, 60) || null;
+}
+
 export function filterWebhook(body: unknown, instance: string): FilterResult {
   const event = asContent(body)?.event;
   if (event !== "messages.upsert") return { ignored: "outro evento" };
@@ -108,7 +113,7 @@ export function filterWebhook(body: unknown, instance: string): FilterResult {
       waMessageId: data.key.id,
       phone,
       fromMe: data.key.fromMe,
-      name: data.key.fromMe ? null : data.pushName?.trim() || null,
+      name: data.key.fromMe ? null : cleanName(data.pushName),
       ...content,
       sentAt: new Date(data.messageTimestamp * 1000),
       ...(content.type === "AUDIO" && { audio: { key: data.key, message: unwrap(data.message!) } }),

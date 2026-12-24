@@ -10,7 +10,8 @@ Em um escritório pequeno, responder mensagens e combinar horários toma tempo, 
 - **Marca reuniões** de 45 minutos em horário comercial, com link do Google Meet e convite por e-mail.
 - **Lembra o cliente** 24 horas e 2 horas antes.
 - **Sai de cena quando um humano assume:** se alguém responde pelo celular do escritório, o bot fica quieto naquela conversa por 2 horas.
-- **Chama uma pessoa da equipe** quando o cliente pede ou quando não sabe responder.
+- **Chama uma pessoa da equipe** quando o cliente pede ou quando não sabe responder, e avisa se ele continuar escrevendo.
+- **Acompanha a agenda:** se você mudar ou apagar uma reunião no Google Calendar, os lembretes e as respostas seguem a mudança.
 
 ## Como funciona
 
@@ -32,7 +33,8 @@ flowchart LR
 A IA conversa, mas as regras ficam no código. Mesmo que ela erre, o bot não deixa:
 
 - marcar um horário que não foi consultado na agenda;
-- marcar antes de o cliente conferir os dados e confirmar;
+- marcar antes de o cliente receber os dados e responder com um "sim" claro;
+- um cliente passar do limite de reuniões futuras, ou marcar em cima da hora;
 - colocar dois clientes no mesmo horário, mesmo que peçam ao mesmo tempo;
 - enviar o mesmo lembrete duas vezes.
 
@@ -163,6 +165,8 @@ npm run google:check
 O primeiro mostra um endereço para você entrar com a conta e grava o acesso no `.env`. O segundo lista horários livres, cria um evento de teste com Meet e o apaga em seguida.
 
 Com a agenda conectada, os lembretes começam sozinhos. Para desligá-los, use `REMINDERS_ENABLED=false` no `.env`. Quem marca com menos de 24 horas de antecedência recebe só o de 2 horas.
+
+Cada cliente pode ter até 2 reuniões futuras e precisa marcar com 2 horas de antecedência. Para mudar, use `MAX_MEETINGS_PER_CLIENT` e `MIN_NOTICE_HOURS` no `.env`.
 
 Eventos de dia inteiro, como feriados, só bloqueiam a agenda se estiverem marcados como **Ocupado** no Google Calendar.
 

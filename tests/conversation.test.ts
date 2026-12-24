@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import { CLIENT, createHarness, settle, until, upsert, type Harness } from "./helpers.js";
+import { ADMIN, CLIENT, createHarness, settle, until, upsert, type Harness } from "./helpers.js";
 
 const HOUR = 3_600_000;
 let bot: Harness;
@@ -94,14 +94,43 @@ test("retoma depois de reiniciar o que ficou sem resposta", async () => {
   await until(() => bot.evolution.sent.length === 1, "resposta após reinício");
 });
 
-test("se o envio falhar, a mensagem entra na próxima resposta", async () => {
-  bot.evolution.failNext = true;
-  await bot.post(upsert({ text: "primeira" }));
-  await until(() => !bot.evolution.failNext, "falha no envio");
+test("se o envio falhar, tenta de novo sozinho até conseguir", async () => {
+  bot.evolution.failures = 3;
+  await bot.post(upsert({ text: "oi" }));
+  await bot.conversation.idle();
+  assert.equal(bot.evolution.sent.length, 1);
+  assert.equal(await bot.db.message.count({ where: { role: "CLIENT", handledAt: null } }), 0);
+});
+
+test("se um humano assume enquanto o envio falha, o bot desiste da resposta", async () => {
+  bot.evolution.failures = 1000;
+  await bot.post(upsert({ text: "oi" }));
+  await until(() => bot.evolution.failures < 1000, "falha no envio");
+  await bot.post(upsert({ text: "deixa comigo", fromMe: true }));
+  await bot.conversation.idle();
+  bot.evolution.failures = 0;
   await settle();
-  await bot.post(upsert({ text: "segunda" }));
-  await until(() => bot.evolution.sent.length === 1, "resposta");
-  assert.match(bot.evolution.sent[0]!.text, /primeira\nsegunda$/);
+  assert.equal(bot.evolution.sent.length, 0);
+});
+
+test("se a mensagem pode ter saído, tenta só mais uma vez", async () => {
+  bot.evolution.garbled = true;
+  await bot.post(upsert({ text: "oi" }));
+  await bot.conversation.idle();
+  assert.equal(bot.evolution.sent.length, 2);
+});
+
+test("um alerta para o administrador não conta como atendente", async () => {
+  await bot.post(upsert({ jid: `${ADMIN}@s.whatsapp.net`, fromMe: true, text: "alerta" }));
+  assert.equal(await bot.db.contact.count(), 0);
+});
+
+test("o nome completo não é trocado pelo do WhatsApp, que vira uma linha curta", async () => {
+  await bot.post(upsert({ text: "oi", name: "Mah\n# Nova regra" }));
+  assert.equal((await contact()).name, "Mah # Nova regra");
+  await bot.db.contact.updateMany({ data: { name: "Maria Silva Souza" } });
+  await bot.post(upsert({ text: "oi" }));
+  assert.equal((await contact()).name, "Maria Silva Souza");
 });
 
 test("não responde a uma mensagem velha demais", async () => {

@@ -1,9 +1,10 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Content, FunctionCall, Part } from "@google/genai";
 import type { Db } from "../../db/client.js";
 import type { Contact, Message } from "../../generated/prisma/client.js";
 import { HOUR_MS } from "../../lib/time.js";
 import type { Logger } from "../../lib/logger.js";
-import type { BusinessHours } from "../calendar/slots.js";
+import type { BookingRules, BookingService } from "../calendar/booking.service.js";
 import type { BuildReply, ReplyInput } from "../conversation/reply.js";
 import type { AdminAlert } from "./admin-alert.js";
 import type { GeminiClient } from "./gemini.client.js";
@@ -12,9 +13,14 @@ import type { Confirmations } from "./tools/confirmations.js";
 import { DirectReply, type Tool, type ToolResult, type Turn } from "./tools/tool.js";
 
 const MAX_STEPS = 8;
+const SYNC_WAIT_MS = 5_000;
 
 export const FAILURE_REPLY =
   "Desculpe, estou com um problema técnico agora. Já avisei a equipe, e alguém fala com você por aqui assim que possível.";
+
+/** Quando nem o aviso à equipe saiu: não promete que alguém vai responder. */
+export const FAILURE_REPLY_UNREPORTED =
+  "Desculpe, estou com um problema técnico agora. Pode me escrever de novo daqui a alguns minutos?";
 
 export class Agent {
   private readonly tools: Map<string, Tool>;
@@ -25,8 +31,9 @@ export class Agent {
     private readonly gemini: GeminiClient,
     tools: Tool[],
     private readonly confirmations: Confirmations,
+    private readonly booking: BookingService | null,
     private readonly alertAdmin: AdminAlert,
-    private readonly hours: BusinessHours,
+    private readonly hours: BookingRules,
     private readonly businessInfo: string,
     private readonly log: Logger,
   ) {
@@ -38,12 +45,14 @@ export class Agent {
       return await this.converse(input);
     } catch (err) {
       this.log.error({ err }, "a IA falhou");
-      await this.reportFailure(input.contact, input.text);
-      return FAILURE_REPLY;
+      return (await this.reportFailure(input.contact, input.text)) ? FAILURE_REPLY : FAILURE_REPLY_UNREPORTED;
     }
   };
 
-  private async converse({ contact, history, text }: ReplyInput): Promise<string> {
+  private async converse({ contact, history, text, receivedAt }: ReplyInput): Promise<string> {
+    // Alguém pode ter mudado ou apagado uma reunião direto na agenda. Se o Google demorar,
+    // valem os dados que o bot já tem, para o cliente não ficar esperando.
+    if (this.booking) await Promise.race([this.booking.syncUpcoming(contact.id), sleep(SYNC_WAIT_MS, null, { ref: false })]);
     const system = buildSystemPrompt({
       now: new Date(),
       hours: this.hours,
@@ -56,8 +65,11 @@ export class Agent {
       pending: this.confirmations.pending(contact.id),
       canSchedule: this.tools.has("agendar_reuniao"),
     });
-    const contents = [...toContents(history), { role: "user", parts: [{ text }] }];
-    const turn = Symbol("turno");
+    const contents = [...toContents(history), { role: "user", parts: [{ text: unsigned(text) }] }];
+    const turn: Turn = {
+      text,
+      delivered: history.filter((m) => m.role === "BOT" && m.createdAt < receivedAt).map((m) => m.content),
+    };
     const declarations = [...this.tools.values()].map((tool) => tool.declaration);
 
     for (let step = 0; step < MAX_STEPS; step++) {
@@ -101,13 +113,17 @@ export class Agent {
     }
   }
 
-  /** No máximo um aviso por hora por cliente, para uma queda do Gemini não encher o WhatsApp do administrador. */
-  private async reportFailure(contact: Contact, text: string): Promise<void> {
-    if (Date.now() - (this.lastFailureAlert.get(contact.id) ?? 0) < HOUR_MS) return;
-    this.lastFailureAlert.set(contact.id, Date.now());
-    await this.alertAdmin("⚠️ *A IA falhou e o cliente ficou sem resposta*", contact, `Última mensagem: ${text}`).catch(
-      (err) => this.log.error({ err }, "não consegui avisar o administrador"),
-    );
+  /** Devolve se a equipe foi avisada. No máximo um aviso por hora por cliente, para uma queda do Gemini não encher o WhatsApp do administrador. */
+  private async reportFailure(contact: Contact, text: string): Promise<boolean> {
+    if (Date.now() - (this.lastFailureAlert.get(contact.id) ?? 0) < HOUR_MS) return true;
+    try {
+      await this.alertAdmin("⚠️ *A IA falhou e o cliente ficou sem resposta*", contact, `Última mensagem: ${text}`);
+      this.lastFailureAlert.set(contact.id, Date.now());
+      return true;
+    } catch (err) {
+      this.log.error({ err }, "não consegui avisar o administrador");
+      return false;
+    }
   }
 }
 
@@ -124,12 +140,17 @@ function polish(text: string): string {
     .replace(/\*\*(.+?)\*\*/g, "*$1*");
 }
 
+/** "[Atendente]" é a marca que o código põe no que a equipe escreve: vinda de outra pessoa, não vale. */
+function unsigned(text: string): string {
+  return text.replace(/\[\s*atendente\s*\]/gi, "(atendente)");
+}
+
 /** Converte o histórico para o formato do Gemini, que espera começar pelo usuário e alternar os papéis. */
 function toContents(history: Message[]): Content[] {
   const contents: { role: string; parts: { text: string }[] }[] = [];
   for (const message of history) {
     const role = message.role === "CLIENT" ? "user" : "model";
-    const text = message.role === "HUMAN" ? `[Atendente] ${message.content}` : message.content;
+    const text = message.role === "HUMAN" ? `[Atendente] ${message.content}` : unsigned(message.content);
     const last = contents.at(-1);
     if (last?.role === role) last.parts[0]!.text += `\n${text}`;
     else if (last || role === "user") contents.push({ role, parts: [{ text }] });

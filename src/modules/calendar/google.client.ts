@@ -1,4 +1,5 @@
 import { auth, calendar, type calendar_v3 } from "@googleapis/calendar";
+import { DateTime } from "luxon";
 import type { Env } from "../../config/env.js";
 import type { Interval } from "./slots.js";
 
@@ -83,14 +84,14 @@ export class GoogleCalendarClient {
         },
       },
     });
-    return toEvent(data);
+    return this.toEvent(data);
   }
 
   /** Devolve null se o evento não existe ou foi apagado. */
   async get(eventId: string): Promise<CalendarEvent | null> {
     try {
       const { data } = await this.api.events.get({ calendarId: this.calendarId, eventId });
-      return data.status === "cancelled" ? null : toEvent(data);
+      return data.status === "cancelled" ? null : this.toEvent(data);
     } catch (error) {
       if ([404, 410].includes((error as { status?: number }).status ?? 0)) return null;
       throw error;
@@ -100,13 +101,11 @@ export class GoogleCalendarClient {
   async remove(eventId: string): Promise<void> {
     await this.api.events.delete({ calendarId: this.calendarId, eventId, sendUpdates: "all" });
   }
-}
 
-function toEvent(data: calendar_v3.Schema$Event): CalendarEvent {
-  // Se alguém transformar a reunião em evento de dia inteiro, vem `date` em vez de `dateTime`.
-  return {
-    start: new Date((data.start?.dateTime ?? data.start?.date)!),
-    end: new Date((data.end?.dateTime ?? data.end?.date)!),
-    meetUrl: data.hangoutLink ?? null,
-  };
+  private toEvent(data: calendar_v3.Schema$Event): CalendarEvent {
+    // Se alguém transformar a reunião em evento de dia inteiro, vem `date`, sem fuso, em vez de `dateTime`.
+    const read = (time?: calendar_v3.Schema$EventDateTime) =>
+      DateTime.fromISO((time?.dateTime ?? time?.date)!, { zone: this.timezone }).toJSDate();
+    return { start: read(data.start), end: read(data.end), meetUrl: data.hangoutLink ?? null };
+  }
 }
