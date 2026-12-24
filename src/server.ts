@@ -20,9 +20,10 @@ const db = createDb(env.DATABASE_URL);
 const booking = isGoogleConfigured(env) ? new BookingService(db, new GoogleCalendarClient(env), env, log) : null;
 const gemini = env.GEMINI_API_KEY ? new GeminiClient(env) : null;
 const businessInfo = loadBusinessInfo();
-const { server, conversation, reminders, maintenance } = createApp({ env, db, log, gemini, booking, businessInfo });
+const { server, conversation, reminders, maintenance, team } = createApp({ env, db, log, gemini, booking, businessInfo });
 
 let stopReminders: (() => Promise<void>) | undefined;
+let stopTeam: (() => Promise<void>) | undefined;
 let stopMaintenance: (() => Promise<void>) | undefined;
 let stopping = false;
 async function shutdown(): Promise<void> {
@@ -30,6 +31,7 @@ async function shutdown(): Promise<void> {
   stopping = true;
   await stopReminders?.();
   await stopMaintenance?.();
+  await stopTeam?.();
   await server.close();
   await conversation.stop();
   await db.$disconnect();
@@ -51,6 +53,8 @@ if (reminders && env.REMINDERS_ENABLED) {
   stopReminders = reminders.start();
   void reminders.run(); // não espera a primeira rodada do cron depois de ficar fora do ar
 }
+
+if (env.ADMIN_WHATSAPP && env.TEAM_SUMMARY_TIME) stopTeam = team.start();
 
 stopMaintenance = maintenance.start();
 void maintenance.run(); // se o computador estava desligado de madrugada

@@ -55,6 +55,9 @@ const schema = z
       .refine((phone) => phone !== "5581999999999", "troque o número de exemplo pelo do administrador")
       .default(""),
 
+    // Quando a equipe recebe o resumo do dia, nos dias de atendimento. Vazio: não recebe.
+    TEAM_SUMMARY_TIME: z.union([z.literal(""), clock]).default("08:00"),
+
     // Vazia: o bot devolve um texto fixo, sem IA.
     GEMINI_API_KEY: z.string().default(""),
     GEMINI_MODEL: z.string().min(1).default("gemini-3.5-flash-lite"),

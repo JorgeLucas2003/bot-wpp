@@ -25,7 +25,7 @@ O bot não apaga sozinho:
 
 - as conversas no celular do escritório;
 - os eventos no Google Calendar, com nome, e-mail e assunto, nem os convites enviados;
-- os alertas que ele manda ao `ADMIN_WHATSAPP`;
+- os alertas e os resumos do dia que ele manda ao `ADMIN_WHATSAPP`;
 - cópias da pasta do escritório feitas à mão ou pelo provedor do servidor.
 
 ## O que o escritório decide

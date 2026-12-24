@@ -12,6 +12,7 @@ Em um escritório pequeno, responder mensagens e combinar horários toma tempo, 
 - **Lembra o cliente** 24 horas e 2 horas antes e pergunta se ele vem. Quem confirma fica em verde na agenda, e a equipe recebe um aviso.
 - **Sai de cena quando um humano assume:** se alguém responde pelo celular do escritório, o bot fica quieto naquela conversa por 2 horas.
 - **Chama uma pessoa da equipe** quando o cliente pede ou quando não sabe responder, e avisa se ele continuar escrevendo.
+- **Obedece à equipe pelo WhatsApp:** manda de manhã as reuniões do dia, quem confirmou e quem espera uma pessoa, e volta a atender um cliente com o comando "religar".
 - **Cuida dos dados:** avisa o cliente que é uma assistente virtual e o que guarda, e apaga sozinho o que passou do prazo.
 - **Acompanha a agenda:** se você mudar ou apagar uma reunião no Google Calendar, os lembretes e as respostas seguem a mudança.
 
@@ -47,7 +48,7 @@ Node.js, TypeScript, Fastify, Prisma com SQLite, Gemini (function calling), Goog
 
 ## Estado do projeto
 
-Projeto de estudo, com um escritório fictício em `negocio.md`. Os testes automáticos simulam o WhatsApp, a agenda e a IA. O atendimento, a marcação de reuniões e o lembrete de 2 horas também foram testados de ponta a ponta com WhatsApp, Gemini e Google Calendar reais. O lembrete de 24 horas, a remarcação, o cancelamento, a confirmação de presença e a leitura de fotos e PDFs foram testados só em simulação.
+Projeto de estudo, com um escritório fictício em `negocio.md`. Os testes automáticos simulam o WhatsApp, a agenda e a IA. O atendimento, a marcação de reuniões e o lembrete de 2 horas também foram testados de ponta a ponta com WhatsApp, Gemini e Google Calendar reais. O lembrete de 24 horas, a remarcação, o cancelamento, a confirmação de presença, a leitura de fotos e PDFs e os comandos da equipe foram testados só em simulação.
 
 | Pasta | O que tem |
 |---|---|
@@ -56,6 +57,7 @@ Projeto de estudo, com um escritório fictício em `negocio.md`. Os testes autom
 | `src/modules/ai` | agente, instruções e ferramentas da IA |
 | `src/modules/calendar` | horários livres e reservas |
 | `src/modules/reminders` | lembretes |
+| `src/modules/team` | comandos da equipe e resumo do dia |
 | `src/modules/privacy` | aviso ao cliente e exclusão de dados |
 | `src/modules/maintenance` | limpeza e cópia diárias do banco |
 | `servidor` | instalação em um servidor Linux, uma por escritório |
@@ -154,7 +156,22 @@ Abra <http://localhost:8080/manager>, entre com a sua `EVOLUTION_API_KEY`, abra 
 | Do cliente, mande outra mensagem | O bot fica quieto por 2 horas |
 | Mande mensagem de um número fora de `ALLOWED_PHONES`, ou em um grupo | Nada acontece e nada é gravado |
 
-Para ver as mensagens gravadas ou encerrar uma pausa antes da hora, rode `npm run db:studio` em outro terminal. Em `Contact`, apague o valor de `pausedUntil`.
+Para ver as mensagens gravadas, rode `npm run db:studio` em outro terminal.
+
+### Comandos da equipe
+
+Escreva do WhatsApp que está em `ADMIN_WHATSAPP`, na conversa com o bot. Se ele for o próprio número do bot, use a conversa com você mesmo.
+
+| Escreva | O que acontece |
+|---|---|
+| `hoje` ou `amanhã` | Chegam as reuniões do dia, quem confirmou e quem espera a equipe |
+| `religar Maria` ou `religar 7777` | O bot volta a atender o cliente, achado pelo nome ou pelo fim do telefone |
+| `religar`, respondendo a um aviso | Vale para o cliente do aviso |
+| `ajuda` | Chega a lista dos comandos |
+
+O resumo de `hoje` também chega sozinho às 08:00, nos dias de atendimento. Se um dia ele não chegar, confira se o bot está no ar. Para mudar a hora, use `TEAM_SUMMARY_TIME` no `.env`. Só entram as reuniões marcadas pelo bot.
+
+Para fazer o papel de cliente nos testes, use outro número.
 
 ## 5. Conectar a agenda real
 
