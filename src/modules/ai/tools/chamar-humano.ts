@@ -18,7 +18,7 @@ export function chamarHumano(db: Db, alertAdmin: AdminAlert, pauseHours: number)
       // Primeiro o alerta: pausar sem avisar ninguém deixaria o cliente esperando para sempre.
       await alertAdmin(`🙋 *Atendimento humano solicitado*`, contact, resumo_conversa);
       await pauseContact(db, contact.id, addHours(new Date(), pauseHours), "HANDOFF_REQUESTED");
-      return { equipe_avisada: true, detalhes: "Despeça-se em uma frase e diga que alguém vai continuar por aqui." };
+      return { equipe_avisada: true, detalhes: "Despeça-se em uma frase e diga que alguém vai continuar por aqui, sem prometer quando (nada de “em instantes” ou “já já”)." };
     },
   });
 }
