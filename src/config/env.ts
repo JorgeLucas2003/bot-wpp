@@ -111,10 +111,22 @@ const schema = z
 
 export type Env = z.output<typeof schema>;
 
-export function parseEnv(source: Record<string, string | undefined>): Env {
+export interface EnvIssue {
+  field: string;
+  message: string;
+}
+
+/** `env` é null se houver algum problema. */
+export function checkEnv(source: Record<string, string | undefined>): { env: Env | null; issues: EnvIssue[] } {
   const result = schema.safeParse(source);
-  if (result.success) return result.data;
-  const lines = result.error.issues.map((i) => `  - ${i.path.join(".")}: ${i.message}`);
+  if (result.success) return { env: result.data, issues: [] };
+  return { env: null, issues: result.error.issues.map((i) => ({ field: i.path.join("."), message: i.message })) };
+}
+
+export function parseEnv(source: Record<string, string | undefined>): Env {
+  const { env, issues } = checkEnv(source);
+  if (env) return env;
+  const lines = issues.map((i) => `  - ${i.field}: ${i.message}`);
   throw new Error(`Configuração inválida no .env:\n${lines.join("\n")}`);
 }
 

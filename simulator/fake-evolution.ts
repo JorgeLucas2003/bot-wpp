@@ -1,4 +1,4 @@
-import { createServer, type Server } from "node:http";
+import { createServer, type Server, type ServerResponse } from "node:http";
 import { listen, readJson } from "./http.js";
 
 /** Imita os endpoints de envio e de download de mídia da Evolution. */
@@ -13,6 +13,9 @@ export class FakeEvolution {
   /** O que o download de mídia devolve; null simula uma falha. */
   media: { base64: string; mimetype: string } | null = null;
   readonly downloads: any[] = [];
+  /** null: a instância ainda não foi criada. "open": alguém leu o QR code. */
+  state: "close" | "connecting" | "open" | null = null;
+  webhook: any = null;
   private server!: Server;
 
   async start(): Promise<string> {
@@ -24,6 +27,7 @@ export class FakeEvolution {
         res.end(JSON.stringify(this.media ?? {}));
         return;
       }
+      if (/^\/(instance|webhook)\//.test(req.url!)) return this.setup(req.url!, body, res);
       const { number, text } = body;
       if (this.failures > 0) {
         this.failures--;
@@ -38,6 +42,28 @@ export class FakeEvolution {
       res.end(JSON.stringify({ key: { id, fromMe: true }, messageTimestamp: Math.floor(Date.now() / 1000) }));
     });
     return listen(this.server);
+  }
+
+  /** A criação da instância, o webhook e o QR code. */
+  private setup(url: string, body: any, res: ServerResponse): void {
+    const send = (status: number, answer: unknown) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(answer));
+    };
+    if (url === "/instance/create") {
+      this.state = "close";
+      return send(201, {});
+    }
+    if (this.state === null) return send(404, {});
+    if (url.startsWith("/webhook/set/")) {
+      this.webhook = body.webhook;
+      return send(201, {});
+    }
+    if (url.startsWith("/instance/connect/") && this.state !== "open") {
+      this.state = "connecting";
+      return send(200, { code: "2@codigo-simulado,abc,def" });
+    }
+    send(200, { instance: { state: this.state } });
   }
 
   stop(): void {

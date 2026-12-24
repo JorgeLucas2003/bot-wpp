@@ -1,4 +1,5 @@
 import { createServer, type Server } from "node:http";
+import { GOOGLE_SCOPES } from "../src/modules/calendar/google.client.js";
 import { listen, readJson, readText } from "./http.js";
 
 interface StoredEvent {
@@ -21,6 +22,8 @@ export class FakeGoogle {
   /** Recusa a leitura de eventos. */
   unavailable = false;
   calendarError: string | null = null;
+  /** As caixas que a pessoa marcou na tela de login. */
+  grantedScopes = GOOGLE_SCOPES;
   private server!: Server;
 
   async start(): Promise<string> {
@@ -34,8 +37,13 @@ export class FakeGoogle {
 
       const url = new URL(req.url!, "http://localhost");
       if (url.pathname === "/token") {
-        await readText(req);
-        return send(200, { access_token: "simulado", expires_in: 3600, token_type: "Bearer" });
+        const login = new URLSearchParams(await readText(req)).get("grant_type") === "authorization_code";
+        return send(200, {
+          access_token: "simulado",
+          expires_in: 3600,
+          token_type: "Bearer",
+          ...(login && { refresh_token: "acesso-simulado", scope: this.grantedScopes.join(" ") }),
+        });
       }
       if (req.headers.authorization !== "Bearer simulado") return fail(401, "authError");
 
