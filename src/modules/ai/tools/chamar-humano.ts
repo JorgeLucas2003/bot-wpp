@@ -5,6 +5,8 @@ import { pauseContact } from "../../conversation/pause.service.js";
 import type { AdminAlert } from "../admin-alert.js";
 import { defineTool, type Tool } from "./tool.js";
 
+const HOW_TO_RESUME = "_Quando terminar, responda a este aviso com *religar* para o bot voltar a atender._";
+
 export function chamarHumano(db: Db, alertAdmin: AdminAlert, pauseHours: number): Tool {
   return defineTool({
     name: "chamar_humano",
@@ -16,7 +18,7 @@ export function chamarHumano(db: Db, alertAdmin: AdminAlert, pauseHours: number)
     }),
     async run({ resumo_conversa }, contact) {
       // Primeiro o alerta: pausar sem avisar ninguém deixaria o cliente esperando para sempre.
-      await alertAdmin(`🙋 *Atendimento humano solicitado*`, contact, resumo_conversa);
+      await alertAdmin(`🙋 *Atendimento humano solicitado*`, contact, `${resumo_conversa}\n\n${HOW_TO_RESUME}`);
       await pauseContact(db, contact.id, addHours(new Date(), pauseHours), "HANDOFF_REQUESTED");
       return { equipe_avisada: true, detalhes: "Despeça-se em uma frase e diga que alguém vai continuar por aqui, sem prometer quando (nada de “em instantes” ou “já já”)." };
     },

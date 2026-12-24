@@ -12,6 +12,7 @@ import { MaintenanceJob } from "./modules/maintenance/maintenance.job.js";
 import { privacyNotice } from "./modules/privacy/notice.js";
 import { Attendance } from "./modules/reminders/attendance.js";
 import { RemindersJob } from "./modules/reminders/reminders.job.js";
+import { TeamService } from "./modules/team/team.service.js";
 import { EvolutionClient } from "./modules/whatsapp/evolution.client.js";
 import { registerWebhook } from "./modules/whatsapp/webhook.route.js";
 
@@ -21,6 +22,7 @@ export interface App {
   /** null enquanto a agenda não está conectada. */
   reminders: RemindersJob | null;
   maintenance: MaintenanceJob;
+  team: TeamService;
 }
 
 interface AppDeps {
@@ -44,6 +46,8 @@ export function createApp({ env, db, log, gemini, booking, businessInfo }: AppDe
   const reminders =
     booking && new RemindersJob(db, booking, (contactId, text) => conversation.send(contactId, text), env, log);
 
+  const team = new TeamService(db, booking, (text) => evolution.sendText(env.ADMIN_WHATSAPP, text), env, log);
+
   const server = Fastify({
     loggerInstance: log,
     // Sem uma linha de log por requisição: a Evolution chama o webhook a cada evento.
@@ -54,7 +58,7 @@ export function createApp({ env, db, log, gemini, booking, businessInfo }: AppDe
     await db.$queryRaw`SELECT 1`;
     return { status: "ok" };
   });
-  registerWebhook(server, env, conversation);
+  registerWebhook(server, env, conversation, team);
 
-  return { server, conversation, reminders, maintenance: new MaintenanceJob(db, env, log) };
+  return { server, conversation, reminders, maintenance: new MaintenanceJob(db, env, log), team };
 }

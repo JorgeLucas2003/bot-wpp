@@ -84,7 +84,7 @@ Para outro escritório, repita este passo com outro nome.
 
 Se o bot cair ou o servidor reiniciar, tudo volta sozinho. A exceção é o que foi desligado com `parar`.
 
-Se o WhatsApp desconectar, o bot não consegue avisar. Durante o piloto, mande uma mensagem de teste por dia. Para reconectar, use `sudo bot conectar silva`.
+Se o WhatsApp desconectar, o bot não consegue avisar. O sinal é o resumo das 08:00 não chegar ao `ADMIN_WHATSAPP` em um dia de atendimento. Para reconectar, use `sudo bot conectar silva`.
 
 ## 4. Cópias de segurança
 

@@ -13,6 +13,7 @@ const upsertSchema = z.object({
     }),
     pushName: z.string().nullish(),
     message: z.record(z.string(), z.unknown()).nullish(),
+    contextInfo: z.unknown().optional(),
     messageTimestamp: z.coerce.number().positive(),
   }),
 });
@@ -33,6 +34,8 @@ export interface IncomingMessage {
   content: string;
   sentAt: Date;
   media?: IncomingMedia;
+  /** O texto da mensagem que esta responde, se houver. */
+  quoted?: string;
 }
 
 type FilterResult = { message: IncomingMessage } | { ignored: string };
@@ -108,6 +111,13 @@ function readContent(raw: Content): { type: MessageType; content: string } | nul
   return { type: "OTHER", content: typeof caption === "string" && caption ? `${label} ${caption}` : label };
 }
 
+/** A citação vem dentro da mensagem ou ao lado dela, conforme a Evolution a entregue. */
+function readQuoted(message: Content, contextInfo: unknown): string | undefined {
+  const context = asContent(asContent(unwrap(message).extendedTextMessage)?.contextInfo) ?? asContent(contextInfo);
+  const quoted = asContent(context?.quotedMessage);
+  return (quoted && readContent(quoted)?.content) ?? undefined;
+}
+
 /** O cliente escolhe o próprio nome, que vai para as instruções da IA: uma linha só, e curta. */
 function cleanName(name: string | null | undefined): string | null {
   return name?.replace(/\s+/g, " ").trim().slice(0, 60) || null;
@@ -137,6 +147,7 @@ export function filterWebhook(body: unknown, instance: string): FilterResult {
   if (!content) return { ignored: "sem conteúdo" };
   const kind = content.type === "AUDIO" ? "audio" : content.type === "OTHER" && isReadableFile(data.message!) ? "file" : null;
 
+  const quoted = readQuoted(data.message!, data.contextInfo);
   return {
     message: {
       waMessageId: data.key.id,
@@ -145,6 +156,7 @@ export function filterWebhook(body: unknown, instance: string): FilterResult {
       name: data.key.fromMe ? null : cleanName(data.pushName),
       ...content,
       sentAt: new Date(data.messageTimestamp * 1000),
+      ...(quoted && { quoted }),
       ...(kind && { media: { kind, source: { key: data.key, message: unwrap(data.message!) } } }),
     },
   };

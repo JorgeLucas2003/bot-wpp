@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import type { Env } from "../../config/env.js";
 import { isAllowed, samePhone } from "../../lib/phone.js";
 import type { ConversationService } from "../conversation/conversation.service.js";
+import type { TeamService } from "../team/team.service.js";
 import { filterWebhook } from "./webhook.filter.js";
 
 export const SECRET_HEADER = "x-webhook-secret";
@@ -17,6 +18,7 @@ export function registerWebhook(
   app: FastifyInstance,
   env: Pick<Env, "WEBHOOK_SECRET" | "EVOLUTION_INSTANCE" | "ALLOWED_PHONES" | "ADMIN_WHATSAPP">,
   conversation: ConversationService,
+  team: TeamService,
 ): void {
   app.post("/webhook/evolution", { bodyLimit: 10 * 1024 * 1024 }, async (request, reply) => {
     if (!secretMatches(request.headers[SECRET_HEADER], env.WEBHOOK_SECRET)) {
@@ -31,6 +33,9 @@ export function registerWebhook(
     }
 
     const { message } = result;
+    // Antes do filtro de números: a equipe não precisa estar em ALLOWED_PHONES.
+    if (await team.handle(message)) return { status: "ok" };
+
     if (!isAllowed(message.phone, env.ALLOWED_PHONES)) {
       request.log.debug("número fora de ALLOWED_PHONES");
       return { status: "ignored" };
