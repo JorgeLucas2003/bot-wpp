@@ -28,7 +28,7 @@ export interface IncomingMessage {
   audio?: unknown;
 }
 
-export type FilterResult = { message: IncomingMessage } | { ignored: string };
+type FilterResult = { message: IncomingMessage } | { ignored: string };
 
 // Chegam como mensagem, mas não são uma fala de ninguém.
 const NOT_A_MESSAGE = ["reactionMessage", "protocolMessage", "pollUpdateMessage", "editedMessage"];
