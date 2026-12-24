@@ -186,7 +186,7 @@ Eventos de dia inteiro, como feriados, só bloqueiam a agenda se estiverem marca
 
 ## Privacidade
 
-Na primeira resposta a cada cliente, o bot junta um aviso curto: que é uma assistente virtual, o que guarda, por quanto tempo e como pedir a exclusão. Mensagens e reuniões passadas são apagadas depois de 180 dias. Os dois se mudam no `.env`, em `PRIVACY_NOTICE` e `DATA_RETENTION_DAYS`.
+Na primeira resposta a cada cliente, o bot junta um aviso curto: que é uma assistente virtual com a IA do Google, o que guarda, por quanto tempo e como pedir a exclusão. Mensagens e reuniões passadas são apagadas depois de 180 dias. Os dois se mudam no `.env`, em `PRIVACY_NOTICE` e `DATA_RETENTION_DAYS`.
 
 Para apagar os dados de um cliente que pediu:
 

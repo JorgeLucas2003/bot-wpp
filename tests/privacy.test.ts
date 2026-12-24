@@ -6,7 +6,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { createDb } from "../src/db/client.js";
 import { parseEnv } from "../src/config/env.js";
 import { eraseClient, findClient } from "../src/modules/privacy/erase.js";
-import { privacyNotice } from "../src/modules/privacy/notice.js";
+import { DEFAULT_PRIVACY_NOTICE, privacyNotice } from "../src/modules/privacy/notice.js";
 import { say } from "../simulator/fake-gemini.js";
 import { CLIENT, createHarness, until, upsert, type Harness } from "./helpers.js";
 
@@ -71,6 +71,12 @@ test("monta o aviso com o prazo e o endereço da política", () => {
   assert.equal(privacyNotice({ ...env, DATA_RETENTION_DAYS: 0 }), "Aviso de teste.");
   assert.match(privacyNotice({ ...env, PRIVACY_POLICY_URL: "https://exemplo.com/p" }), /\nPolítica de privacidade: https:\/\/exemplo\.com\/p$/);
   assert.equal(privacyNotice({ ...env, PRIVACY_NOTICE: "", PRIVACY_POLICY_URL: "https://exemplo.com/p" }), "");
+});
+
+test("o aviso padrão diz que a IA do Google processa mensagens e áudios", () => {
+  const text = privacyNotice({ PRIVACY_NOTICE: DEFAULT_PRIVACY_NOTICE, PRIVACY_POLICY_URL: "", DATA_RETENTION_DAYS: 180 });
+  assert.match(text, /Google, que processa suas mensagens e áudios/);
+  assert.match(text, /por até 180 dias\. Para pedir a exclusão/);
 });
 
 test("apaga tudo de um cliente, achado sem o nono dígito, e nada dos outros", async () => {
