@@ -85,6 +85,21 @@ test("consulta, combina com o cliente e agenda", async () => {
   assert.match(bot.gemini.requests.at(-1)!.system, /Próximas reuniões:\n- .*: Consulta/);
 });
 
+test("sem dia pedido, a agenda sugere dias diferentes, e não o da reunião que o cliente já tem", async () => {
+  const meeting = await scheduled();
+  let result: any;
+  bot.gemini.brain = (r) => ((result = lastResult(r)?.response) ? say("ok") : use("consultar_agenda", period()));
+  await send("preciso mudar para outro dia");
+  const days = result.sugestoes_em_dias_diferentes.map((s: string) => s.slice(0, 10));
+  assert.equal(days.length, 3);
+  assert.equal(new Set(days).size, 3);
+  assert.ok(!days.includes(local(meeting.startsAt).slice(0, 10)));
+  for (const s of result.sugestoes_em_dias_diferentes) {
+    const [, day, time] = s.match(/^(.+\)) (.+)$/)!;
+    assert.ok(result.horarios_livres[day].includes(time));
+  }
+});
+
 test("a agenda diz quais são os horários livres mais próximos do pedido", async () => {
   const monday = today().plus({ weeks: 1 }).startOf("week").toISODate()!;
   let result: any;
@@ -306,7 +321,7 @@ test("cancela só depois do sim, e avisa a equipe", async () => {
   const meeting = await scheduled();
   const cancel = () => use("cancelar_reuniao", { reuniao: local(meeting.startsAt) });
   bot.gemini.brain = () => [...cancel(), ...cancel()];
-  assert.match((await send("quero cancelar"))[0]!, /quer cancelar:\n\n\*Quando:\* .*\n\*Assunto:\* Consulta\n\nPosso cancelar\?$/);
+  assert.match((await send("quero cancelar"))[0]!, /quer cancelar:\n\n\*Quando:\* .*\n\*Assunto:\* Consulta\n\nPosso cancelar\? Se preferir mudar para outro dia, é só me dizer\.$/);
   assert.match((await send("não, pode manter"))[0]!, /responda \*sim\*/);
   assert.equal(bot.google.active().length, 1);
   assert.match((await send("pode cancelar"))[0]!, /^Reunião cancelada\./);
@@ -323,7 +338,7 @@ test("um sim dado a outra pergunta não cancela a reunião", async () => {
   bot.gemini.brain = () => say("Tudo bem, ela continua marcada. Quer saber mais sobre os serviços?");
   await send("deixa, não cancela");
   bot.gemini.brain = cancel;
-  assert.match((await send("sim"))[0]!, /Posso cancelar\?$/);
+  assert.match((await send("sim"))[0]!, /Posso cancelar\?/);
   assert.equal(bot.google.active().length, 1);
 });
 
@@ -377,7 +392,7 @@ test("se o aviso à equipe não sair, o cliente ainda recebe a confirmação do 
 
 test("o sim depende da pergunta", () => {
   for (const yes of ["sim", "pode cancelar", "cancela", "quero cancelar", "sim, desmarca por favor", "👍"]) assert.ok(isClearYes(yes, "cancelar"), yes);
-  for (const no of ["não cancela", "pode manter", "pode remarcar", "pode marcar", "vou sim", "deixa", "", "cancela?", "quero"]) {
+  for (const no of ["não cancela", "pode manter", "pode remarcar", "pode marcar", "vou sim", "deixa", "", "cancela?", "quero", "remarcar", "prefiro remarcar", "sim, remarcar", "reagendar", "pode ser", "sim, terça", "outro dia", "sim, outro dia", "pode mudar"]) {
     assert.ok(!isClearYes(no, "cancelar"), no);
   }
   for (const yes of ["sim", "pode mudar", "remarca", "isso, pode trocar"]) assert.ok(isClearYes(yes, "remarcar"), yes);

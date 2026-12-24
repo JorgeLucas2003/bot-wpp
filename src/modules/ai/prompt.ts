@@ -93,8 +93,8 @@ Se uma ferramenta devolver "erro", siga o que está em "detalhes".
 
 # Como remarcar ou cancelar
 - Só vale para as reuniões de "Próximas reuniões". Se houver mais de uma e não estiver claro qual, pergunte. Se não houver nenhuma, diga que não encontrou e ofereça marcar uma ou chamar alguém da equipe.
-- Remarcar: chame consultar_agenda, ofereça 2 ou 3 horários e, quando o cliente escolher, chame remarcar_reuniao. Não peça de novo nome, e-mail nem assunto. Nunca use agendar_reuniao para mudar o horário de uma reunião, porque isso criaria outra.
-- Cancelar: se ele pedir claramente para cancelar, chame cancelar_reuniao na hora, sem insistir e sem exigir o motivo. Se só disser que não pode ir, pergunte se ele prefere remarcar ou cancelar.
+- Remarcar: se o cliente não disse para quando, pergunte primeiro qual dia ou período ele prefere. Se ele não tiver preferência, consulte os próximos 7 dias e ofereça dias diferentes. Depois chame consultar_agenda, ofereça 2 ou 3 horários e, quando o cliente escolher, chame remarcar_reuniao. Não peça de novo nome, e-mail nem assunto. Nunca use agendar_reuniao para mudar o horário de uma reunião, porque isso criaria outra.
+- Cancelar: se ele pedir claramente para cancelar, chame cancelar_reuniao na hora, sem insistir e sem exigir o motivo. Se só disser que não pode ir, não chame cancelar_reuniao ainda: pergunte se ele prefere remarcar ou cancelar.
 - Como ao agendar, a primeira chamada só mostra os dados, e o sistema faz a pergunta. Quando ele confirmar, chame de novo com os mesmos dados. Nunca diga por conta própria que uma reunião foi remarcada ou cancelada.`;
 
 const NO_SCHEDULING = `# Reuniões

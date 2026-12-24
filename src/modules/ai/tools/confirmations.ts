@@ -27,7 +27,7 @@ export class Confirmations {
       const answered = request.kind === "agendar" ? turn.delivered : turn.delivered.slice(-1);
       if (!answered.some((text) => text.includes(shown.details))) return question(request, shown.details);
       if (isClearYes(turn.text, request.kind)) return null;
-      return `Só para eu não errar:\n\n${shown.details}\n\n${ASK[request.kind]} Se for isso mesmo, responda *sim*.`;
+      return `Só para eu não errar:\n\n${shown.details}\n\n${RETRY[request.kind]}`;
     }
     const details = describe(request, this.timezone);
     this.byContact.set(contactId, { request, details, at: Date.now() });
@@ -50,7 +50,12 @@ const INTRO = {
   remarcar: "Confira a mudança de horário:",
   cancelar: "Esta é a reunião que você quer cancelar:",
 };
-const ASK = { agendar: "Posso confirmar?", remarcar: "Posso remarcar?", cancelar: "Posso cancelar?" };
+const ASK = { agendar: "Posso confirmar?", remarcar: "Posso remarcar?", cancelar: "Posso cancelar? Se preferir mudar para outro dia, é só me dizer." };
+const RETRY = {
+  agendar: `${ASK.agendar} Se for isso mesmo, responda *sim*.`,
+  remarcar: `${ASK.remarcar} Se for isso mesmo, responda *sim*.`,
+  cancelar: "Para cancelar, responda *sim*. Se preferir mudar para outro dia, é só me dizer.",
+};
 
 const question = ({ kind }: Request, details: string) => `${INTRO[kind]}\n\n${details}\n\n${ASK[kind]}`;
 
@@ -81,7 +86,9 @@ const REPEATS: Record<Request["kind"], RegExp | null> = {
 const OPPOSITE: Record<Request["kind"], RegExp> = {
   agendar: /\b(remarc\w*|remarque|desmarc\w*|desmarque)\b/,
   remarcar: /\b(mant\w*|desmarc\w*|desmarque|continua\w*)\b/,
-  cancelar: /\b(mant\w*|remarc\w*|remarque|marc\w*|marque|agend\w*|continua\w*|vou|vamos|irei|bora|adi\w*)\b/,
+  // A pergunta também oferece outro dia: "pode ser" e "sim, terça" podem ser a resposta a essa parte.
+  cancelar:
+    /\b(mant\w*|remarc\w*|remarque|marc\w*|marque|(re)?agend\w*|continua\w*|vou|vamos|irei|bora|adi\w*|transf\w*|pass\w*|pode ser|segunda|terca|quarta|quinta|sexta|sabado|domingo|amanha|semana|mes|dia|data|horario|manha|tarde)\b/,
 };
 
 const FILLERS = /\b(eu|quero|por favor|pfv?|a|o|essa|esta|reuniao|horario)\b/g;

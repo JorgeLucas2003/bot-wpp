@@ -125,6 +125,12 @@ export class BookingService {
     });
   }
 
+  /** Quando são as próximas reuniões do cliente. */
+  async upcomingStarts(contactId: string): Promise<Date[]> {
+    const where = { contactId, status: "CONFIRMED" as const, startsAt: { gt: new Date() } };
+    return (await this.db.appointment.findMany({ where, select: { startsAt: true } })).map((a) => a.startsAt);
+  }
+
   /** A reunião futura do cliente nesse horário, já conferida com o Google. */
   async findUpcoming(contactId: string, start: Date): Promise<Appointment | null> {
     if (start <= new Date()) return null;
