@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { createInterface } from "node:readline";
 import { auth } from "@googleapis/calendar";
 import { loadEnv } from "../src/config/env.js";
 import { GOOGLE_SCOPES } from "../src/modules/calendar/google.client.js";
@@ -39,18 +40,29 @@ async function main(): Promise<void> {
     code_challenge_method: "S256" as never,
   });
   console.log(`Abra este endereço no navegador e entre com a conta dona da agenda:\n\n${url}\n`);
+  console.log(
+    "Se o bot está em outro computador, a última página vai dar erro. É esperado:\n" +
+      "copie o endereço dela, que começa com http://127.0.0.1, cole aqui e aperte Enter.\n",
+  );
 
   const code = await new Promise<string>((resolve, reject) => {
-    server.on("request", (req, res) => {
-      const params = new URL(req.url!, redirectUri).searchParams;
-      const error = params.get("error");
-      const received = params.get("code");
-      const valid = params.get("state") === state && (error || received);
-      res.writeHead(valid ? 200 : 404, { "content-type": "text/plain; charset=utf-8" });
-      res.end(valid ? "Pronto. Pode fechar esta aba e voltar ao terminal." : "");
-      if (!valid) return;
+    /** Devolve false se o endereço não é a resposta deste login. */
+    const finish = (address: string): boolean => {
+      const params = URL.canParse(address, redirectUri) ? new URL(address, redirectUri).searchParams : null;
+      const error = params?.get("error");
+      const received = params?.get("code");
+      if (params?.get("state") !== state || !(error || received)) return false;
       if (error) reject(new Error(`O Google recusou: ${error}`));
       else resolve(received!);
+      return true;
+    };
+    createInterface({ input: process.stdin }).on("line", (line) => {
+      if (line.trim() && !finish(line.trim())) console.log("Esse endereço não serve. Copie o endereço inteiro da última página.");
+    });
+    server.on("request", (req, res) => {
+      const valid = finish(req.url!);
+      res.writeHead(valid ? 200 : 404, { "content-type": "text/plain; charset=utf-8" });
+      res.end(valid ? "Pronto. Pode fechar esta aba e voltar ao terminal." : "");
     });
   }).finally(() => server.close());
 

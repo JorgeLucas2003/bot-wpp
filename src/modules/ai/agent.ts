@@ -35,6 +35,7 @@ export class Agent {
     private readonly alertAdmin: AdminAlert,
     private readonly hours: BookingRules,
     private readonly businessInfo: string,
+    private readonly privacyNotice: string,
     private readonly log: Logger,
   ) {
     this.tools = new Map(tools.map((tool) => [tool.declaration.name!, tool]));
@@ -57,6 +58,7 @@ export class Agent {
       now: new Date(),
       hours: this.hours,
       businessInfo: this.businessInfo,
+      privacyNotice: this.privacyNotice,
       contact,
       upcoming: await this.db.appointment.findMany({
         where: { contactId: contact.id, status: "CONFIRMED", startsAt: { gt: new Date() } },

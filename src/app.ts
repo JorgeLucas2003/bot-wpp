@@ -7,6 +7,8 @@ import type { GeminiClient } from "./modules/ai/gemini.client.js";
 import type { BookingService } from "./modules/calendar/booking.service.js";
 import { ConversationService } from "./modules/conversation/conversation.service.js";
 import { echoReply } from "./modules/conversation/reply.js";
+import { MaintenanceJob } from "./modules/maintenance/maintenance.job.js";
+import { privacyNotice } from "./modules/privacy/notice.js";
 import { RemindersJob } from "./modules/reminders/reminders.job.js";
 import { EvolutionClient } from "./modules/whatsapp/evolution.client.js";
 import { registerWebhook } from "./modules/whatsapp/webhook.route.js";
@@ -16,6 +18,7 @@ export interface App {
   conversation: ConversationService;
   /** null enquanto a agenda não está conectada. */
   reminders: RemindersJob | null;
+  maintenance: MaintenanceJob;
 }
 
 interface AppDeps {
@@ -32,7 +35,8 @@ interface AppDeps {
 export function createApp({ env, db, log, gemini, booking, businessInfo }: AppDeps): App {
   const evolution = new EvolutionClient(env);
   const ai = gemini && createAi({ env, db, evolution, gemini, booking, businessInfo, log });
-  const conversation = new ConversationService(db, evolution, ai?.buildReply ?? echoReply, env, log, ai);
+  const config = { ...env, privacyNotice: privacyNotice(env) };
+  const conversation = new ConversationService(db, evolution, ai?.buildReply ?? echoReply, config, log, ai);
   const reminders =
     booking && new RemindersJob(db, booking, (contactId, text) => conversation.send(contactId, text), env, log);
 
@@ -48,5 +52,5 @@ export function createApp({ env, db, log, gemini, booking, businessInfo }: AppDe
   });
   registerWebhook(server, env, conversation);
 
-  return { server, conversation, reminders };
+  return { server, conversation, reminders, maintenance: new MaintenanceJob(db, env, log) };
 }

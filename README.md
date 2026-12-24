@@ -11,6 +11,7 @@ Em um escritório pequeno, responder mensagens e combinar horários toma tempo, 
 - **Lembra o cliente** 24 horas e 2 horas antes.
 - **Sai de cena quando um humano assume:** se alguém responde pelo celular do escritório, o bot fica quieto naquela conversa por 2 horas.
 - **Chama uma pessoa da equipe** quando o cliente pede ou quando não sabe responder, e avisa se ele continuar escrevendo.
+- **Cuida dos dados:** avisa o cliente que é uma assistente virtual e o que guarda, e apaga sozinho o que passou do prazo.
 - **Acompanha a agenda:** se você mudar ou apagar uma reunião no Google Calendar, os lembretes e as respostas seguem a mudança.
 
 ## Como funciona
@@ -53,12 +54,17 @@ Projeto de estudo, com um escritório fictício em `negocio.md`. Os testes autom
 | `src/modules/ai` | agente, instruções e ferramentas da IA |
 | `src/modules/calendar` | horários livres e reservas |
 | `src/modules/reminders` | lembretes |
+| `src/modules/privacy` | aviso ao cliente e exclusão de dados |
+| `src/modules/maintenance` | limpeza e cópia diárias do banco |
+| `servidor` | instalação em um servidor Linux, uma por escritório |
 | `simulator` | WhatsApp, Google e Gemini simulados |
 | `tests` | testes automáticos |
 
 ---
 
 # Como rodar
+
+Estas instruções são para testar no seu computador. Para deixar o bot sempre no ar, veja [Colocar em um servidor](docs/servidor.md).
 
 **Para conversar com a IA sem WhatsApp e sem agenda real**, faça o passo 1 e depois o "Conversar com a IA", no passo 2.
 
@@ -180,7 +186,21 @@ Eventos de dia inteiro, como feriados, só bloqueiam a agenda se estiverem marca
 
 ## Privacidade
 
+Na primeira resposta a cada cliente, o bot junta um aviso curto: que é uma assistente virtual, o que guarda, por quanto tempo e como pedir a exclusão. Mensagens e reuniões passadas são apagadas depois de 180 dias. Os dois se mudam no `.env`, em `PRIVACY_NOTICE` e `DATA_RETENTION_DAYS`.
+
+Para apagar os dados de um cliente que pediu:
+
+```powershell
+npm run cliente:apagar -- 5581999999999
+```
+
+Antes de atender clientes de verdade, leia [Privacidade e LGPD](docs/privacidade.md): há decisões que são do escritório e de um advogado.
+
 O WhatsApp conectado entrega todas as conversas daquele número à Evolution, que roda no seu computador. Com o `docker-compose.yml` deste projeto, ela não guarda mensagens, contatos nem logs. O bot descarta, sem gravar, quem está fora de `ALLOWED_PHONES`. Mesmo assim, prefira um número só do escritório: a Evolution não é um serviço oficial do WhatsApp, e o número conectado corre risco de bloqueio.
+
+## Atualizar uma instalação antiga
+
+Baixe a versão nova, rode `npm install` e `npm run db:deploy`, e reinicie o bot.
 
 ## Desligar
 

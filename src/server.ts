@@ -20,14 +20,16 @@ const db = createDb(env.DATABASE_URL);
 const booking = isGoogleConfigured(env) ? new BookingService(db, new GoogleCalendarClient(env), env, log) : null;
 const gemini = env.GEMINI_API_KEY ? new GeminiClient(env) : null;
 const businessInfo = loadBusinessInfo();
-const { server, conversation, reminders } = createApp({ env, db, log, gemini, booking, businessInfo });
+const { server, conversation, reminders, maintenance } = createApp({ env, db, log, gemini, booking, businessInfo });
 
 let stopReminders: (() => Promise<void>) | undefined;
+let stopMaintenance: (() => Promise<void>) | undefined;
 let stopping = false;
 async function shutdown(): Promise<void> {
   if (stopping) return;
   stopping = true;
   await stopReminders?.();
+  await stopMaintenance?.();
   await server.close();
   await conversation.stop();
   await db.$disconnect();
@@ -49,6 +51,9 @@ if (reminders && env.REMINDERS_ENABLED) {
   stopReminders = reminders.start();
   void reminders.run(); // não espera a primeira rodada do cron depois de ficar fora do ar
 }
+
+stopMaintenance = maintenance.start();
+void maintenance.run(); // se o computador estava desligado de madrugada
 
 if (!booking) log.warn("Google Calendar não conectado (npm run google:auth): sem agendamento nem lembretes");
 if (!gemini) log.warn("sem GEMINI_API_KEY: respondendo um texto fixo");

@@ -19,7 +19,10 @@ const MAX_REPLY_DELAY_HOURS = 12;
 
 export type Transcribe = (audio: unknown) => Promise<string>;
 
-type ConversationConfig = Pick<Env, "AI_ENABLED" | "DEBOUNCE_SECONDS" | "SEND_RETRY_SECONDS" | "HISTORY_LIMIT" | "HUMAN_REPLY_PAUSE_HOURS">;
+type ConversationConfig = Pick<Env, "AI_ENABLED" | "DEBOUNCE_SECONDS" | "SEND_RETRY_SECONDS" | "HISTORY_LIMIT" | "HUMAN_REPLY_PAUSE_HOURS"> & {
+  /** Vai uma vez para cada cliente, no fim da primeira resposta. Vazio: não vai. */
+  privacyNotice: string;
+};
 
 /** Uma resposta pronta que ainda não chegou ao cliente. */
 interface Delivery {
@@ -28,6 +31,7 @@ interface Delivery {
   answers: string[];
   startedAt: Date;
   failures: number;
+  withNotice: boolean;
 }
 
 export class ConversationService {
@@ -151,11 +155,17 @@ export class ConversationService {
 
     const contact = await this.db.contact.findUniqueOrThrow({ where: { id: contactId } });
     if (recent.length > 0 && this.config.AI_ENABLED && !isPaused(contact)) {
-      const text = recent.map((m) => m.content).join("\n");
+      const received = recent.map((m) => m.content).join("\n");
       const pendingIds = new Set(pending.map((m) => m.id));
-      const history = (await this.history(contactId)).filter((m) => !pendingIds.has(m.id));
-      const reply = await this.buildReply({ contact, text, receivedAt: recent[0]!.createdAt, history });
-      await this.deliver(contactId, { text: reply, answers: [...pendingIds], startedAt, failures: 0 });
+      const notice = this.config.privacyNotice;
+      // Sem o aviso, para a IA não o imitar nas próprias respostas.
+      const history = (await this.history(contactId))
+        .filter((m) => !pendingIds.has(m.id))
+        .map((m) => (notice && m.role === "BOT" ? { ...m, content: m.content.replace(notice, "").trim() } : m));
+      const reply = await this.buildReply({ contact, text: received, receivedAt: recent[0]!.createdAt, history });
+      const withNotice = notice !== "" && !contact.privacyNoticeAt;
+      const text = withNotice ? `${reply}\n\n${notice}` : reply;
+      await this.deliver(contactId, { text, answers: [...pendingIds], startedAt, failures: 0, withNotice });
       return;
     }
 
@@ -173,6 +183,7 @@ export class ConversationService {
     if (!(await this.humanRepliedSince(contactId, delivery.startedAt))) {
       try {
         await this.send(contactId, delivery.text);
+        if (delivery.withNotice) await this.markNotified(contactId);
       } catch (err) {
         delivery.failures++;
         // Se a Evolution recebeu o pedido e só não respondeu direito, a mensagem pode ter
@@ -193,6 +204,13 @@ export class ConversationService {
     this.undelivered.delete(contactId);
     await this.markHandled(delivery.answers);
     return true;
+  }
+
+  /** A mensagem já saiu: se gravar falhar, um erro aqui faria a resposta ser enviada de novo. */
+  private async markNotified(contactId: string): Promise<void> {
+    await this.db.contact
+      .update({ where: { id: contactId }, data: { privacyNoticeAt: new Date() } })
+      .catch((err) => this.log.error({ err }, "não consegui registrar o aviso de privacidade"));
   }
 
   private async markHandled(ids: string[]): Promise<void> {
