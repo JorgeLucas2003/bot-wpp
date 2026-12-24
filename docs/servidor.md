@@ -35,6 +35,8 @@ Entre no servidor com chave SSH, e não com senha. No firewall do provedor, deix
 
 - Fique em uma máquina **VM.Standard.A1.Flex** com a imagem **Ubuntu 24.04** (a comum, não a "Minimal"). O limite gratuito é de 2 processadores e 12 GB somados, só na região principal da conta, que não pode ser trocada depois.
 - Para um escritório, use **1 processador e 2 GB**. A Oracle pode retirar máquinas ociosas, e [uma das condições](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) é usar menos de 20% da memória. Em uma máquina maior, o bot ficaria abaixo disso.
+- Crie a rede antes da máquina, em **Networking → Virtual cloud networks → Start VCN Wizard**. Sem ela, a tela de criação pode não deixar ligar o IP público.
+- "Out of capacity" quer dizer que não há vaga gratuita na região naquele momento. Salve a configuração com **Save as stack** e tente de novo em outros horários.
 - O risco não some: não há garantia de serviço no plano gratuito. Mantenha uma cópia da pasta do escritório fora de lá.
 
 ## 2. Criar um escritório
