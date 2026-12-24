@@ -29,6 +29,8 @@ export function isGoogleConfigured(config: GoogleConfig): boolean {
   return Boolean(config.GOOGLE_CLIENT_ID && config.GOOGLE_CLIENT_SECRET && config.GOOGLE_REFRESH_TOKEN);
 }
 
+const GREEN = "10"; // "Manjericão", na paleta de eventos do Google
+
 const isGone = (error: unknown) => [404, 410].includes((error as { status?: number }).status ?? 0);
 
 export class GoogleCalendarClient {
@@ -111,6 +113,16 @@ export class GoogleCalendarClient {
       requestBody: { start: time(start), end: time(end) },
     });
     return this.toEvent(data);
+  }
+
+  /** Pinta de verde na agenda do escritório a reunião de quem confirmou a presença. O convidado não é avisado. */
+  async markAttendance(eventId: string, confirmed: boolean): Promise<void> {
+    await this.api.events.patch({
+      calendarId: this.calendarId,
+      eventId,
+      sendUpdates: "none",
+      requestBody: { colorId: confirmed ? GREEN : null },
+    });
   }
 
   /** Apaga o evento, e o convidado é avisado por e-mail. Se ele já não existe, não há o que fazer. */

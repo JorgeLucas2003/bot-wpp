@@ -8,9 +8,11 @@ import type { EvolutionClient } from "../whatsapp/evolution.client.js";
 import { privacyNotice } from "../privacy/notice.js";
 import { createAdminAlert, type AdminAlert } from "./admin-alert.js";
 import { Agent } from "./agent.js";
+import type { Attendance } from "../reminders/attendance.js";
 import type { GeminiClient } from "./gemini.client.js";
 import { agendarReuniao } from "./tools/agendar-reuniao.js";
 import { cancelarReuniao, remarcarReuniao } from "./tools/mudar-reuniao.js";
+import { confirmarPresenca } from "./tools/confirmar-presenca.js";
 import { chamarHumano } from "./tools/chamar-humano.js";
 import { consultarAgenda } from "./tools/consultar-agenda.js";
 import { Confirmations } from "./tools/confirmations.js";
@@ -29,10 +31,11 @@ export function createAi(deps: {
   gemini: GeminiClient;
   /** null enquanto a agenda não está conectada: a IA atende, mas não agenda. */
   booking: BookingService | null;
+  attendance: Attendance | null;
   businessInfo: string;
   log: Logger;
 }): Ai {
-  const { env, db, evolution, gemini, booking, businessInfo, log } = deps;
+  const { env, db, evolution, gemini, booking, attendance, businessInfo, log } = deps;
   const alertAdmin = createAdminAlert(evolution, env.ADMIN_WHATSAPP);
   const offered = new OfferedSlots();
   const confirmations = new Confirmations(env.TIMEZONE);
@@ -48,6 +51,7 @@ export function createAi(deps: {
           cancelarReuniao(booking, confirmations, notifyTeam, env.TIMEZONE),
         ]
       : []),
+    ...(attendance ? [confirmarPresenca(attendance, env.TIMEZONE)] : []),
     chamarHumano(db, alertAdmin, env.HANDOFF_PAUSE_HOURS),
   ];
 

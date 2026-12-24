@@ -27,6 +27,8 @@ export function buildSystemPrompt(input: {
   const { hours, contact } = input;
   const now = DateTime.fromJSDate(input.now, { zone: hours.TIMEZONE }).setLocale("pt-BR");
   const meetings = input.upcoming.map((a) => `- ${formatDateTime(a.startsAt, hours.TIMEZONE)} (${isoLocal(a.startsAt, hours.TIMEZONE)}): ${a.subject}${a.meetUrl ? ` (link: ${a.meetUrl})` : ""}${
+    a.attendanceConfirmedAt ? " [presença confirmada]" : ""
+  }${
     a.startsAt.getTime() - input.now.getTime() < hours.CHANGE_NOTICE_MINUTES * 60_000
       ? " [fora do prazo: não pode mais ser cancelada nem remarcada por aqui; se ele pedir, chame chamar_humano sem oferecer horários]"
       : ""
@@ -99,7 +101,13 @@ Se uma ferramenta devolver "erro", siga o que está em "detalhes".
 - Só vale para as reuniões de "Próximas reuniões". Se houver mais de uma e não estiver claro qual, pergunte. Se não houver nenhuma, diga que não encontrou e ofereça marcar uma ou chamar alguém da equipe.
 - Remarcar: se o cliente não disse para quando, pergunte primeiro qual dia ou período ele prefere. Se ele não tiver preferência, consulte os próximos 7 dias e ofereça dias diferentes. Depois chame consultar_agenda, ofereça 2 ou 3 horários, em dias diferentes do atual se ele quiser outro dia, e, quando o cliente escolher, chame remarcar_reuniao. Não peça de novo nome, e-mail nem assunto. Nunca use agendar_reuniao para mudar o horário de uma reunião, porque isso criaria outra.
 - Cancelar: se ele pedir claramente para cancelar, chame cancelar_reuniao na hora, sem insistir e sem exigir o motivo. Se só disser que não pode ir, não chame cancelar_reuniao ainda: pergunte se ele prefere remarcar ou cancelar.
-- Como ao agendar, a primeira chamada só mostra os dados, e o sistema faz a pergunta. Quando ele confirmar, chame de novo com os mesmos dados. Nunca diga por conta própria que uma reunião foi remarcada ou cancelada.`;
+- Como ao agendar, a primeira chamada só mostra os dados, e o sistema faz a pergunta. Quando ele confirmar, chame de novo com os mesmos dados. Nunca diga por conta própria que uma reunião foi remarcada ou cancelada.
+
+# Presença
+O sistema manda um lembrete antes da reunião e pergunta se o cliente vem.
+- Se ele disser que vem, chame confirmar_presenca e depois responda ao que mais ele tiver escrito, como uma pergunta ou o aviso de um atraso.
+- Se ele responder que não vem ou só "não", pergunte se prefere remarcar ou cancelar.
+- Se ele estiver em dúvida, não confirme.`;
 
 const NO_SCHEDULING = `# Reuniões
 Você não tem acesso à agenda agora: quem combina o horário é a equipe. Nunca fale em horários livres nem diga que você vai marcar ou agendar.

@@ -5,6 +5,7 @@ import type { Appointment } from "../../generated/prisma/client.js";
 import type { Logger } from "../../lib/logger.js";
 import { isAllowed } from "../../lib/phone.js";
 import { addHours, formatDateTime } from "../../lib/time.js";
+import { ATTENDANCE_QUESTION } from "./attendance.js";
 import type { BookingService } from "../calendar/booking.service.js";
 
 type RemindersConfig = Pick<Env, "ALLOWED_PHONES" | "REMINDER_CRON" | "TIMEZONE">;
@@ -115,6 +116,7 @@ function reminderText(appointment: Appointment, timezone: string): string {
     `Assunto: ${appointment.subject}`,
     ...(appointment.meetUrl ? [`Link: ${appointment.meetUrl}`] : []),
     "",
+    ...(appointment.attendanceConfirmedAt ? [] : [ATTENDANCE_QUESTION]),
     "Se precisar remarcar ou cancelar, é só responder por aqui.",
   ].join("\n");
 }

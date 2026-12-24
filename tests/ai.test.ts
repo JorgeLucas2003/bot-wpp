@@ -51,14 +51,14 @@ function pick(request: GeminiRequest): string {
   return `${day.slice(0, 10)}T${times.at(-1)}`;
 }
 
-test("a IA recebe data e hora de Recife, os dados do escritório e as cinco ferramentas", async () => {
+test("a IA recebe data e hora de Recife, os dados do escritório e as seis ferramentas", async () => {
   bot.gemini.brain = () => say("Olá!");
   assert.deepEqual(await send("oi"), ["Olá!"]);
   const [request] = bot.gemini.requests;
   assert.match(request!.system, new RegExp(`${today().year}, \\d\\d:\\d\\d \\(America/Recife, UTC-03:00\\)`));
   assert.ok(request!.system.includes(`Data ISO: ${today().toISODate()}`));
   assert.ok(request!.system.includes("Escritório Modelo"));
-  assert.deepEqual(request!.tools.sort(), ["agendar_reuniao", "cancelar_reuniao", "chamar_humano", "consultar_agenda", "remarcar_reuniao"]);
+  assert.deepEqual(request!.tools.sort(), ["agendar_reuniao", "cancelar_reuniao", "chamar_humano", "confirmar_presenca", "consultar_agenda", "remarcar_reuniao"]);
 });
 
 test("consulta, combina com o cliente e agenda", async () => {
@@ -404,6 +404,37 @@ test("a IA vê quais reuniões já passaram do prazo de mudança", async () => {
   }
 });
 
+test("ao consultar a agenda, a IA é avisada se a reunião do cliente passou do prazo", async () => {
+  const meeting = await scheduled();
+  const day = local(meeting.startsAt).slice(0, 10);
+  let result: any;
+  bot.gemini.brain = (r) => {
+    if (!lastResult(r)) return use("consultar_agenda", { data_inicio: day, data_fim: day });
+    result = lastResult(r)!.response;
+    return say("ok");
+  };
+  await send("quero mudar para outro dia");
+  assert.equal(result.aviso, undefined);
+  bot.env.CHANGE_NOTICE_MINUTES = (meeting.startsAt.getTime() - Date.now()) / 60_000 + 1;
+  try {
+    await send("quero mudar para outro dia");
+  } finally {
+    bot.env.CHANGE_NOTICE_MINUTES = 30;
+  }
+  assert.match(result.aviso, /chame chamar_humano/);
+});
+
+test("a IA registra a presença dita de outro jeito, e passa a vê-la", async () => {
+  const meeting = await scheduled();
+  bot.gemini.brain = (r) => (lastResult(r) ? say("Confirmada! Sem problema com o atraso.") : use("confirmar_presenca", { reuniao: local(meeting.startsAt) }));
+  assert.deepEqual(await send("vou, mas chego 5 minutos atrasado"), ["Confirmada! Sem problema com o atraso."]);
+  assert.ok((await bot.db.appointment.findFirstOrThrow()).attendanceConfirmedAt);
+  assert.match(alerts()[0]!, /confirmou a presença/);
+  bot.gemini.brain = () => say("ok");
+  await send("obrigado");
+  assert.match(bot.gemini.requests.at(-1)!.system, /Consulta \(link: .*\) \[presença confirmada\]/);
+});
+
 test("se o Google falhar ao cancelar, o cliente não ouve que foi cancelada", async () => {
   const meeting = await scheduled();
   let refusal: any;
@@ -435,6 +466,10 @@ test("o sim depende da pergunta", () => {
   }
   for (const yes of ["sim", "pode mudar", "remarca", "isso, pode trocar"]) assert.ok(isClearYes(yes, "remarcar"), yes);
   for (const no of ["pode cancelar", "pode manter", "sim, mas mais tarde", "pode ser às 10h"]) assert.ok(!isClearYes(no, "remarcar"), no);
+  for (const yes of ["sim", "Confirmo!", "vou sim", "estarei lá", "confirmado", "ok, obrigada", "👍"]) assert.ok(isClearYes(yes, "presenca"), yes);
+  for (const no of ["não", "não vou", "vou não", "talvez", "sim, mas vou atrasar", "sim, vou atrasar", "vou tentar", "pode remarcar", "quero cancelar", "sim, qual o link", "é on-line?", "obrigada", ""]) {
+    assert.ok(!isClearYes(no, "presenca"), no);
+  }
   for (const no of ["pode cancelar", "pode remarcar"]) assert.ok(!isClearYes(no), no);
 });
 
@@ -574,7 +609,7 @@ test("sem a agenda conectada, a IA não tem ferramentas de agendamento", async (
     await offline.post(upsert({ text: "oi" }));
     await offline.conversation.idle();
     assert.deepEqual(offline.gemini.requests[0]!.tools, ["chamar_humano"]);
-    assert.doesNotMatch(offline.gemini.requests[0]!.system, /agendar_reuniao|consultar_agenda|remarcar_reuniao|cancelar_reuniao/);
+    assert.doesNotMatch(offline.gemini.requests[0]!.system, /agendar_reuniao|consultar_agenda|remarcar_reuniao|cancelar_reuniao|confirmar_presenca/);
     assert.match(offline.gemini.requests[0]!.system, /quiser cancelar ou remarcar/);
     assert.match(offline.gemini.requests[0]!.system, /não tem acesso à agenda/);
   } finally {

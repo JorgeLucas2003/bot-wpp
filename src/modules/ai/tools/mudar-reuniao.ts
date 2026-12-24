@@ -7,7 +7,7 @@ import type { Confirmations } from "./confirmations.js";
 import type { OfferedSlots } from "./offered-slots.js";
 import { defineTool, DirectReply, type Tool } from "./tool.js";
 
-const INVALID_DATE = { erro: "data_invalida", detalhes: "Use AAAA-MM-DDTHH:MM." };
+export const INVALID_DATE = { erro: "data_invalida", detalhes: "Use AAAA-MM-DDTHH:MM." };
 const CHANGE_REFUSALS: Record<ChangeRefusal, string> = {
   reuniao_nao_encontrada:
     "O cliente não tem reunião nesse horário, ou ela acabou de ser mudada pela equipe. Confira \"Próximas reuniões\". " +
@@ -16,10 +16,10 @@ const CHANGE_REFUSALS: Record<ChangeRefusal, string> = {
     "Está em cima da hora, e a reunião continua marcada. Chame chamar_humano agora, com o pedido do cliente e o horário da reunião. " +
     "Depois diga que não dá mais para mudar por aqui, mas que a equipe foi avisada.",
 };
-const refuse = (reason: ChangeRefusal) => ({ erro: reason, detalhes: CHANGE_REFUSALS[reason] });
+export const refuse = (reason: ChangeRefusal) => ({ erro: reason, detalhes: CHANGE_REFUSALS[reason] });
 const isChangeRefusal = (reason: string): reason is ChangeRefusal => reason in CHANGE_REFUSALS;
 
-const reuniao = z
+export const reuniao = z
   .string()
   .describe("Início atual da reunião, como está em \"Próximas reuniões\": AAAA-MM-DDTHH:MM");
 

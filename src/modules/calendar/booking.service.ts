@@ -138,6 +138,26 @@ export class BookingService {
     return (await this.db.appointment.findMany({ where, select: { startsAt: true } })).map((a) => a.startsAt);
   }
 
+  /** Registra que o cliente vem. Devolve null se a reunião não está mais nesse horário. */
+  async confirmAttendance(contactId: string, start: Date): Promise<{ appointment: Appointment; alreadyConfirmed: boolean } | null> {
+    const found = await this.findUpcoming(contactId, start);
+    if (!found) return null;
+    if (found.attendanceConfirmedAt) return { appointment: found, alreadyConfirmed: true };
+    const appointment = await this.db.appointment.update({
+      where: { id: found.id },
+      data: { attendanceConfirmedAt: new Date() },
+    });
+    await this.markInCalendar(appointment, true);
+    return { appointment, alreadyConfirmed: false };
+  }
+
+  /** A cor é só um sinal para a equipe: se falhar, o que vale é o banco. */
+  private async markInCalendar({ id, googleEventId }: Appointment, confirmed: boolean): Promise<void> {
+    await this.google
+      .markAttendance(googleEventId, confirmed)
+      .catch((err) => this.log.error({ err, id }, "não consegui marcar a presença na agenda"));
+  }
+
   /** A reunião futura do cliente nesse horário, já conferida com o Google. */
   async findUpcoming(contactId: string, start: Date): Promise<Appointment | null> {
     if (start <= new Date()) return null;
@@ -291,12 +311,14 @@ export class BookingService {
       event.end.getTime() !== appointment.endsAt.getTime() ||
       event.meetUrl !== appointment.meetUrl;
     if (!changed) return appointment;
+    // A presença valia para o horário antigo.
+    if (moved && appointment.attendanceConfirmedAt) await this.markInCalendar(appointment, false);
     const data = {
       status: "CONFIRMED" as const,
       startsAt: event.start,
       endsAt: event.end,
       meetUrl: event.meetUrl,
-      ...(moved && { reminder24hSentAt: null, reminder2hSentAt: null }),
+      ...(moved && { reminder24hSentAt: null, reminder2hSentAt: null, attendanceConfirmedAt: null }),
     };
     const where = { id: appointment.id };
     try {

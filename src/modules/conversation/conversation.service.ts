@@ -17,6 +17,9 @@ const MAX_RETRY_SECONDS = 10 * 60;
 // Se o bot ficou fora do ar, não responde do nada a uma conversa de ontem.
 const MAX_REPLY_DELAY_HOURS = 12;
 
+/** Resposta pronta a uma pergunta que o próprio bot fez, ou null se a mensagem é outra coisa. */
+export type AnswerReminder = (contact: Contact, text: string, previous: string | null) => Promise<string | null>;
+
 export type Transcribe = (audio: unknown) => Promise<string>;
 
 type ConversationConfig = Pick<Env, "AI_ENABLED" | "DEBOUNCE_SECONDS" | "SEND_RETRY_SECONDS" | "HISTORY_LIMIT" | "HUMAN_REPLY_PAUSE_HOURS"> & {
@@ -48,6 +51,7 @@ export class ConversationService {
     private readonly config: ConversationConfig,
     private readonly log: Logger,
     private readonly ai?: { transcribe: Transcribe; alertAdmin: AdminAlert } | null,
+    private readonly answerReminder?: AnswerReminder | null,
   ) {
     this.debouncer = new Debouncer(config.DEBOUNCE_SECONDS * 1000, (id) => this.respond(id), log);
   }
@@ -154,9 +158,18 @@ export class ConversationService {
     const recent = pending.filter((m) => m.sentAt > oldest);
 
     const contact = await this.db.contact.findUniqueOrThrow({ where: { id: contactId } });
+    const received = recent.map((m) => m.content).join("\n");
+    const pendingIds = new Set(pending.map((m) => m.id));
+    if (recent.length > 0 && this.config.AI_ENABLED) {
+      // O lembrete sai também durante a pausa, então o "sim" a ele precisa valer.
+      const answer = await this.answerToReminder(contact, received, recent[0]!.createdAt);
+      if (answer) {
+        await this.deliver(contactId, { text: answer, answers: [...pendingIds], startedAt, failures: 0, withNotice: false });
+        return;
+      }
+    }
+
     if (recent.length > 0 && this.config.AI_ENABLED && !isPaused(contact)) {
-      const received = recent.map((m) => m.content).join("\n");
-      const pendingIds = new Set(pending.map((m) => m.id));
       const notice = this.config.privacyNotice;
       // Sem o aviso, para a IA não o imitar nas próprias respostas.
       const history = (await this.history(contactId))
@@ -171,6 +184,21 @@ export class ConversationService {
 
     if (recent.length > 0) await this.alertWhilePaused(contact, recent);
     await this.markHandled(pending.map((m) => m.id));
+  }
+
+  private async answerToReminder(contact: Contact, text: string, receivedAt: Date): Promise<string | null> {
+    if (!this.answerReminder) return null;
+    // A última coisa que o cliente leu. Se foi de uma pessoa da equipe, o "sim" é para ela.
+    const previous = await this.db.message.findFirst({
+      where: { contactId: contact.id, role: { not: "CLIENT" }, createdAt: { lt: receivedAt } },
+      orderBy: [{ sentAt: "desc" }, { createdAt: "desc" }],
+    });
+    try {
+      return await this.answerReminder(contact, text, previous?.role === "BOT" ? previous.content : null);
+    } catch (err) {
+      this.log.error({ err }, "não consegui registrar a presença");
+      return null;
+    }
   }
 
   /**
