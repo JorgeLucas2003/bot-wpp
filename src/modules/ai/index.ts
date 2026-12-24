@@ -32,11 +32,12 @@ export function createAi(deps: {
   const { env, db, evolution, gemini, booking, businessInfo, log } = deps;
   const alertAdmin = createAdminAlert(evolution, env.ADMIN_WHATSAPP);
   const offered = new OfferedSlots();
+  const confirmations = new Confirmations();
   const tools = [
     ...(booking
       ? [
           consultarAgenda(booking, offered, env.TIMEZONE),
-          agendarReuniao(db, booking, offered, new Confirmations(), env.TIMEZONE),
+          agendarReuniao(db, booking, offered, confirmations, env.TIMEZONE),
         ]
       : []),
     chamarHumano(db, alertAdmin, env.HANDOFF_PAUSE_HOURS),
@@ -46,7 +47,7 @@ export function createAi(deps: {
     : `${businessInfo}\n\nA agenda está fora do ar: não ofereça horários. Se o cliente quiser marcar, chame chamar_humano.`;
 
   return {
-    buildReply: new Agent(db, gemini, tools, alertAdmin, env, info.trim(), log).reply,
+    buildReply: new Agent(db, gemini, tools, confirmations, alertAdmin, env, info.trim(), log).reply,
     transcribe: async (audio) => gemini.transcribe(await evolution.downloadMedia(audio)),
   };
 }

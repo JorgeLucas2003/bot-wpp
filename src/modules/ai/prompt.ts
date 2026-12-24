@@ -3,6 +3,7 @@ import { DateTime } from "luxon";
 import type { Appointment, Contact } from "../../generated/prisma/client.js";
 import { formatDateTime } from "../../lib/time.js";
 import type { BusinessHours } from "../calendar/slots.js";
+import type { BookingRequest } from "./tools/confirmations.js";
 
 /** Lê negocio.md sem os comentários de instrução. */
 export function loadBusinessInfo(path = "negocio.md"): string {
@@ -17,6 +18,7 @@ export function buildSystemPrompt(input: {
   businessInfo: string;
   contact: Contact;
   upcoming: Appointment[];
+  pending: BookingRequest | null;
 }): string {
   const { hours, contact } = input;
   const now = DateTime.fromJSDate(input.now, { zone: hours.TIMEZONE }).setLocale("pt-BR");
@@ -38,10 +40,11 @@ ${input.businessInfo || "Nenhuma informação cadastrada."}
 Nome no WhatsApp: ${contact.name ?? "desconhecido"}. E-mail: ${contact.email ?? "ainda não informado"}.
 Próximas reuniões:
 ${meetings.length > 0 ? meetings.join("\n") : "- nenhuma"}
+${input.pending ? describePending(input.pending, hours.TIMEZONE) : ""}
 
 # Regras
 1. Nunca diga que um horário está livre ou ocupado sem ter chamado consultar_agenda nesta conversa. Nunca invente horários. Consulte sem pedir permissão, e se o horário pedido não existir, ofereça os livres mais próximos.
-2. Para agendar: consulte a agenda, ofereça até 3 opções, pergunte nome e e-mail e chame agendar_reuniao. Ela devolve os dados para o cliente conferir. Só quando ele confirmar, chame agendar_reuniao de novo com os mesmos dados.
+2. Para agendar: consulte a agenda, ofereça até 3 opções, pergunte nome e e-mail e chame agendar_reuniao. O sistema mostra os dados e pergunta ao cliente se pode confirmar. Nunca escreva você mesmo essa pergunta: quem a faz é agendar_reuniao.
 3. Só diga que a reunião está marcada se agendar_reuniao devolver "agendado": true. Informe data, hora e link do Meet exatamente como vierem.
 4. Se uma ferramenta devolver "erro", siga o que está em "detalhes". Não mostre códigos de erro ao cliente.
 5. Sobre o escritório, afirme só o que está acima. Se não souber, diga que não sabe e ofereça chamar uma pessoa da equipe.
@@ -52,4 +55,20 @@ ${meetings.length > 0 ? meetings.join("\n") : "- nenhuma"}
 
 # Estilo
 Frases curtas e cordiais, como em uma conversa de WhatsApp. Uma pergunta por vez. Sem títulos nem tabelas. Para negrito, use *um asterisco*.`;
+}
+
+function describePending({ name, email, subject, start }: BookingRequest, timezone: string): string {
+  const args = {
+    nome: name,
+    email,
+    data_hora_inicio: DateTime.fromJSDate(start, { zone: timezone }).toFormat("yyyy-MM-dd'T'HH:mm"),
+    assunto: subject,
+  };
+  return `
+# Reunião aguardando a confirmação do cliente (ainda NÃO está marcada)
+${JSON.stringify(args)}
+- Se ele confirmar, chame agendar_reuniao com exatamente estes dados.
+- Se ele mudar algum dado, chame agendar_reuniao na hora, com o dado novo e os demais iguais.
+- Se ele desistir ou perguntar outra coisa, responda normalmente.
+`;
 }

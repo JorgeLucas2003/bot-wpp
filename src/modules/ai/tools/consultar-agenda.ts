@@ -33,7 +33,13 @@ export function consultarAgenda(booking: BookingService, offered: OfferedSlots, 
         const day = start.toFormat("yyyy-MM-dd (cccc)");
         days.set(day, [...(days.get(day) ?? []), start.toFormat("HH:mm")]);
       }
-      return { horarios_livres: Object.fromEntries(days), total: slots.length };
+      return {
+        horarios_livres: Object.fromEntries(days),
+        total: slots.length,
+        detalhes:
+          "Reuniões só começam nos horários listados. Se o cliente pediu um que não está na lista, diga que ele não " +
+          "está disponível, sem dizer que está ocupado, e ofereça o livre logo antes e o logo depois.",
+      };
     },
   });
 }

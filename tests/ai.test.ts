@@ -65,11 +65,12 @@ test("consulta, combina com o cliente e agenda", async () => {
   bot.gemini.brain = (r) => {
     const result = lastResult(r);
     if (result?.name === "consultar_agenda") return say(`Tenho ${(chosen = pick(r))}`);
-    if (result) return say(result.response.agendado ? `Marcado! ${result.response.link_meet}` : "Posso confirmar?");
+    if (result) return say(`Marcado! ${result.response.link_meet}`);
     return lastText(r).includes("marcar") ? use("consultar_agenda", period()) : use("agendar_reuniao", booking(chosen));
   };
   await send("quero marcar uma reunião");
-  assert.deepEqual(await send("Maria Silva, maria@example.com"), ["Posso confirmar?"]);
+  const [question] = await send("Maria Silva, maria@example.com");
+  assert.match(question!, /Quando:\*.*\n\*Nome:\* Maria Silva\n\*E-mail:\* maria@example\.com\n\*Assunto:\* Consulta\n\nPosso confirmar\?$/);
   assert.equal(await bot.db.appointment.count(), 0);
   const [confirmation] = await send("sim");
   assert.match(confirmation!, /^Marcado! https:\/\/meet\.google\.com/);
@@ -99,28 +100,43 @@ test("IA que inventa um horário sem consultar é barrada", async () => {
 });
 
 test("a IA não consegue marcar sem o cliente confirmar, nem insistindo no mesmo turno", async () => {
-  const results: any[] = [];
   let start = "";
+  let email = "maria@example.com";
   bot.gemini.brain = (r) => {
     const result = lastResult(r);
-    if (!result) return use("consultar_agenda", period());
-    if (result.name === "consultar_agenda") start = pick(r);
-    else results.push(result.response);
-    return results.length < 3 ? use("agendar_reuniao", booking(start)) : say("Posso confirmar?");
+    if (!result && !start) return use("consultar_agenda", period());
+    if (result?.name === "consultar_agenda") start = pick(r);
+    if (result?.name === "agendar_reuniao") return say(`Marcado: ${result.response.agendado}`);
+    const call = { ...booking(start), email };
+    return [...use("agendar_reuniao", call), ...use("agendar_reuniao", call)];
   };
-  await send("marca o último horário, Maria Silva, maria@example.com");
-  assert.deepEqual(results.map((r) => r.agendado), [false, false, false]);
+  const [first] = await send("marca o último horário, Maria Silva, maria@example.com");
+  assert.match(first!, /maria@example\.com[^]*Posso confirmar\?$/);
   assert.equal(bot.google.active().length, 0);
 
-  // Se os dados mudam, o cliente confere de novo.
-  let changed: any;
-  bot.gemini.brain = (r) => {
-    changed = lastResult(r)?.response;
-    return changed ? say("E agora?") : use("agendar_reuniao", { ...booking(start), email: "outra@example.com" });
-  };
-  await send("sim, mas meu e-mail é outra@example.com");
-  assert.equal(changed.agendado, false);
-  assert.equal(changed.confirmar_com_o_cliente.email, "outra@example.com");
+  // Se um dado muda, o cliente confere de novo, já com o dado novo.
+  email = "outra@example.com";
+  const [second] = await send("na verdade meu e-mail é outra@example.com");
+  assert.match(second!, /outra@example\.com[^]*Posso confirmar\?$/);
+  assert.equal(bot.google.active().length, 0);
+
+  // A IA recebe os dados pendentes, e maiúsculas a mais não contam como mudança.
+  email = "Outra@example.com";
+  bot.gemini.requests.length = 0;
+  await send("isso, pode marcar");
+  assert.ok(bot.gemini.requests[0]!.system.includes(`"email":"outra@example.com","data_hora_inicio":"${start}"`));
+  assert.equal(bot.google.active().length, 1);
+  assert.equal((await bot.db.appointment.findFirstOrThrow()).startsAt.getTime(), DateTime.fromISO(start, { zone: "America/Recife" }).toMillis());
+
+  bot.gemini.requests.length = 0;
+  bot.gemini.brain = () => say("ok");
+  await send("obrigada");
+  assert.ok(!bot.gemini.requests[0]!.system.includes("aguardando a confirmação"));
+});
+
+test("o negrito em Markdown vira o negrito do WhatsApp", async () => {
+  bot.gemini.brain = () => say("Dia **28/12**, às **09:00**. *Certo*?");
+  assert.deepEqual(await send("oi"), ["Dia *28/12*, às *09:00*. *Certo*?"]);
 });
 
 test("horário tomado entre a consulta e a confirmação é recusado", async () => {

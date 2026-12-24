@@ -8,7 +8,8 @@ import type { BuildReply, ReplyInput } from "../conversation/reply.js";
 import type { AdminAlert } from "./admin-alert.js";
 import type { GeminiClient } from "./gemini.client.js";
 import { buildSystemPrompt } from "./prompt.js";
-import type { Tool, Turn } from "./tools/tool.js";
+import type { Confirmations } from "./tools/confirmations.js";
+import { DirectReply, type Tool, type ToolResult, type Turn } from "./tools/tool.js";
 
 const MAX_STEPS = 8;
 
@@ -23,6 +24,7 @@ export class Agent {
     private readonly db: Db,
     private readonly gemini: GeminiClient,
     tools: Tool[],
+    private readonly confirmations: Confirmations,
     private readonly alertAdmin: AdminAlert,
     private readonly hours: BusinessHours,
     private readonly businessInfo: string,
@@ -51,6 +53,7 @@ export class Agent {
         where: { contactId: contact.id, status: "CONFIRMED", startsAt: { gt: new Date() } },
         orderBy: { startsAt: "asc" },
       }),
+      pending: this.confirmations.pending(contact.id),
     });
     const contents = [...toContents(history), { role: "user", parts: [{ text }] }];
     const turn = Symbol("turno");
@@ -62,32 +65,39 @@ export class Agent {
       if (calls.length === 0) {
         const reply = answer.parts!.filter((p) => p.text && !p.thought).map((p) => p.text).join("").trim();
         if (!reply) throw new Error("a IA devolveu uma resposta vazia");
-        return reply;
+        return toWhatsApp(reply);
       }
       // Devolvida sem alterações: o Gemini exige de volta a assinatura que vem junto.
       contents.push(answer);
       // Uma de cada vez, na ordem pedida.
       const results: Part[] = [];
-      for (const call of calls) results.push(await this.runTool(call, contact, turn));
+      let direct: DirectReply | undefined;
+      for (const call of calls) {
+        const response = await this.runTool(call, contact, turn);
+        if (response instanceof DirectReply) direct = response;
+        else results.push({ functionResponse: { id: call.id, name: call.name, response } });
+      }
+      if (direct) return direct.text;
       contents.push({ role: "user", parts: results });
     }
     throw new Error(`a IA não concluiu em ${MAX_STEPS} passos`);
   }
 
-  private async runTool(call: FunctionCall, contact: Contact, turn: Turn): Promise<Part> {
-    let response: Record<string, unknown>;
+  private async runTool(call: FunctionCall, contact: Contact, turn: Turn): Promise<ToolResult> {
     try {
       const tool = this.tools.get(call.name ?? "");
-      response = tool ? await tool.run(call.args, contact, turn) : { erro: "ferramenta_inexistente" };
-      this.log.info({ tool: call.name, erro: response.erro }, "ferramenta usada");
+      const response = tool ? await tool.run(call.args, contact, turn) : { erro: "ferramenta_inexistente" };
+      const outcome =
+        response instanceof DirectReply ? { aguardando_cliente: true } : { erro: response.erro, agendado: response.agendado };
+      this.log.info({ tool: call.name, ...outcome }, "ferramenta usada");
+      return response;
     } catch (err) {
       this.log.error({ err, tool: call.name }, "a ferramenta falhou");
-      response = {
+      return {
         erro: "falha_tecnica",
         detalhes: "Peça desculpas, diga que houve um problema técnico e não afirme que a ação foi feita.",
       };
     }
-    return { functionResponse: { id: call.id, name: call.name, response } };
   }
 
   /** No máximo um aviso por hora por cliente, para uma queda do Gemini não encher o WhatsApp do administrador. */
@@ -98,6 +108,11 @@ export class Agent {
       (err) => this.log.error({ err }, "não consegui avisar o administrador"),
     );
   }
+}
+
+/** O negrito do WhatsApp usa um asterisco só; a IA às vezes escreve dois, como em Markdown. */
+function toWhatsApp(text: string): string {
+  return text.replace(/\*\*(.+?)\*\*/g, "*$1*");
 }
 
 /** Converte o histórico para o formato do Gemini, que espera começar pelo usuário e alternar os papéis. */

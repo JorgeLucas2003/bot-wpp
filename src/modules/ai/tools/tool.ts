@@ -5,10 +5,17 @@ import type { Contact } from "../../../generated/prisma/client.js";
 /** Uma vez que a IA é chamada para responder ao cliente. Pode ter vários usos de ferramenta. */
 export type Turn = symbol;
 
+/** Texto que vai direto para o cliente e encerra o turno, sem passar pela redação da IA. */
+export class DirectReply {
+  constructor(readonly text: string) {}
+}
+
+export type ToolResult = Record<string, unknown> | DirectReply;
+
 export interface Tool {
   declaration: FunctionDeclaration;
   /** O que volta para a IA. Recusas também voltam por aqui, para ela explicar ao cliente. */
-  run(args: unknown, contact: Contact, turn: Turn): Promise<Record<string, unknown>>;
+  run(args: unknown, contact: Contact, turn: Turn): Promise<ToolResult>;
 }
 
 /** O mesmo esquema descreve os parâmetros para a IA e confere o que ela mandou. */
@@ -16,7 +23,7 @@ export function defineTool<T extends z.ZodObject>(tool: {
   name: string;
   description: string;
   parameters: T;
-  run(args: z.output<T>, contact: Contact, turn: Turn): Promise<Record<string, unknown>>;
+  run(args: z.output<T>, contact: Contact, turn: Turn): Promise<ToolResult>;
 }): Tool {
   const { $schema: _, ...parametersJsonSchema } = z.toJSONSchema(tool.parameters);
   return {

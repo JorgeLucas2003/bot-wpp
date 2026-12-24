@@ -1,6 +1,7 @@
 // Converse com a IA DE VERDADE pelo terminal: npm run conversar
 // Usa a GEMINI_API_KEY e o negocio.md. O WhatsApp e a agenda são simulados,
 // então nada é enviado a ninguém e nenhum evento real é criado.
+// Com DETALHES=1 no ambiente, mostra também as ferramentas que a IA usou.
 import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { loadBusinessInfo } from "../src/modules/ai/prompt.js";
@@ -19,7 +20,7 @@ const optional = Object.fromEntries(
 );
 const bot = await createHarness(
   { GEMINI_API_KEY: key, DEBOUNCE_SECONDS: "1", ...optional },
-  { ai: "real", businessInfo: loadBusinessInfo(), logLevel: "error" },
+  { ai: "real", businessInfo: loadBusinessInfo(), logLevel: process.env.DETALHES === "1" ? "info" : "error" },
 );
 const jid = "5581900000001@s.whatsapp.net";
 
