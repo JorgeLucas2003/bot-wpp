@@ -56,7 +56,7 @@ export function consultarAgenda(booking: BookingService, offered: OfferedSlots, 
         total: slots.length,
         detalhes:
           "Reuniões só começam nos horários listados. Se o cliente pediu um que não está na lista, diga que ele não " +
-          "está disponível, sem dizer que está ocupado, e ofereça os de mais_proximos_do_pedido, que vêm do mais perto ao mais longe.",
+          "está disponível, com gentileza e sem dizer que está ocupado, e ofereça os de mais_proximos_do_pedido, que vêm do mais perto ao mais longe.",
       };
     },
   });
