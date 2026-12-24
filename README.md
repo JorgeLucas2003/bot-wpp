@@ -10,6 +10,8 @@ Em um escritório pequeno, responder mensagens e combinar horários toma tempo, 
 - **Marca reuniões** de 45 minutos em horário comercial, com link do Google Meet e convite por e-mail.
 - **Remarca e cancela** quando o cliente pede: a agenda muda, o convidado recebe o aviso por e-mail e a equipe fica sabendo.
 - **Lembra o cliente** 24 horas e 2 horas antes e pergunta se ele vem. Quem confirma fica em verde na agenda, e a equipe recebe um aviso.
+- **Tem fila de espera:** se o horário que o cliente queria está cheio, avisa quando vagar, um cliente por vez.
+- **Retoma o contato** 1 hora depois da reunião e oferece marcar a próxima, se ela ainda não existe.
 - **Sai de cena quando um humano assume:** se alguém responde pelo celular do escritório, o bot fica quieto naquela conversa por 2 horas.
 - **Chama uma pessoa da equipe** quando o cliente pede ou quando não sabe responder, e avisa se ele continuar escrevendo.
 - **Obedece à equipe pelo WhatsApp:** manda de manhã as reuniões do dia, quem confirmou e quem espera uma pessoa, e volta a atender um cliente com o comando "religar".
@@ -48,7 +50,7 @@ Node.js, TypeScript, Fastify, Prisma com SQLite, Gemini (function calling), Goog
 
 ## Estado do projeto
 
-Projeto de estudo, com um escritório fictício em `negocio.md`. Os testes automáticos simulam o WhatsApp, a agenda e a IA. O atendimento, a marcação de reuniões e o lembrete de 2 horas também foram testados de ponta a ponta com WhatsApp, Gemini e Google Calendar reais. O lembrete de 24 horas, a remarcação, o cancelamento, a confirmação de presença, a leitura de fotos e PDFs e os comandos da equipe foram testados só em simulação.
+Projeto de estudo, com um escritório fictício em `negocio.md`. Os testes automáticos simulam o WhatsApp, a agenda e a IA. O atendimento, a marcação de reuniões e o lembrete de 2 horas também foram testados de ponta a ponta com WhatsApp, Gemini e Google Calendar reais. O lembrete de 24 horas, a remarcação, o cancelamento, a confirmação de presença, a leitura de fotos e PDFs, os comandos da equipe, a fila de espera e a mensagem depois da reunião foram testados só em simulação.
 
 | Pasta | O que tem |
 |---|---|
@@ -56,7 +58,8 @@ Projeto de estudo, com um escritório fictício em `negocio.md`. Os testes autom
 | `src/modules/conversation` | histórico e pausa do atendimento |
 | `src/modules/ai` | agente, instruções e ferramentas da IA |
 | `src/modules/calendar` | horários livres e reservas |
-| `src/modules/reminders` | lembretes |
+| `src/modules/reminders` | lembretes, presença e mensagem depois da reunião |
+| `src/modules/waitlist` | fila de espera |
 | `src/modules/team` | comandos da equipe e resumo do dia |
 | `src/modules/privacy` | aviso ao cliente e exclusão de dados |
 | `src/modules/maintenance` | limpeza e cópia diárias do banco |
@@ -122,7 +125,7 @@ O primeiro mostra uma conversa e agendamentos passo a passo e termina com "Tudo 
 npm run conversar
 ```
 
-Você faz o papel do cliente no terminal. A IA é a de verdade, mas o WhatsApp e a agenda são simulados: nada é enviado a ninguém. Experimente pedir um horário, remarcar, cancelar, pedir um domingo, mandar um e-mail errado e pedir para falar com uma pessoa. Escreva `/lembrete` para receber na hora o lembrete da reunião marcada, ou `/arquivo` e o caminho de uma foto ou PDF para mandá-lo à IA. Há dois exemplos fictícios em `simulator/exemplos`.
+Você faz o papel do cliente no terminal. A IA é a de verdade, mas o WhatsApp e a agenda são simulados: nada é enviado a ninguém. Experimente pedir um horário, remarcar, cancelar, pedir um domingo, mandar um e-mail errado e pedir para falar com uma pessoa. Escreva `/lembrete` para receber na hora o lembrete da reunião marcada, ou `/arquivo` e o caminho de uma foto ou PDF para mandá-lo à IA. Há dois exemplos fictícios em `simulator/exemplos`. Para a fila de espera, use `/lotar 2026-12-28`, que enche um dia, e depois `/vagar`. Para a mensagem depois da reunião, `/depois`.
 
 O modelo padrão é o `gemini-3.5-flash-lite`. O `gemini-3.8-flash` escreve um pouco melhor, mas no plano gratuito levou de 16 a 94 segundos por resposta e só aceitou 20 pedidos por dia. Para trocar, mude `GEMINI_MODEL` no `.env`.
 
@@ -193,6 +196,10 @@ O primeiro mostra um endereço para você entrar com a conta e grava o acesso no
 Com a agenda conectada, os lembretes começam sozinhos. Para desligá-los, use `REMINDERS_ENABLED=false` no `.env`. Quem marca com menos de 24 horas de antecedência recebe só o de 2 horas.
 
 Cada cliente pode ter até 2 reuniões futuras e precisa marcar com 2 horas de antecedência. Pode cancelar ou remarcar sozinho até 30 minutos antes da reunião; depois disso, o bot chama a equipe. Para mudar, use `MAX_MEETINGS_PER_CLIENT`, `MIN_NOTICE_HOURS` e `CHANGE_NOTICE_MINUTES` no `.env`.
+
+**Fila de espera:** a cada 10 minutos, das 8h às 20h, o bot procura horários que vagaram, também os que você apagar ou mudar direto na agenda. Cada horário é oferecido a um cliente por vez, por ordem de chegada, e passa ao próximo depois de 1 hora. Ele não fica reservado: outro cliente pode marcar antes.
+
+**Depois da reunião:** a mensagem sai 1 hora depois do fim, das 8h às 20h, só para quem não tem outra reunião marcada. Para desligar, use `FOLLOW_UP_ENABLED=false`.
 
 Eventos de dia inteiro, como feriados, só bloqueiam a agenda se estiverem marcados como **Ocupado** no Google Calendar.
 

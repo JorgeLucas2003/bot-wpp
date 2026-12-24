@@ -52,14 +52,14 @@ function pick(request: GeminiRequest): string {
   return `${day.slice(0, 10)}T${times.at(-1)}`;
 }
 
-test("a IA recebe data e hora de Recife, os dados do escritório e as seis ferramentas", async () => {
+test("a IA recebe data e hora de Recife, os dados do escritório e as oito ferramentas", async () => {
   bot.gemini.brain = () => say("Olá!");
   assert.deepEqual(await send("oi"), ["Olá!"]);
   const [request] = bot.gemini.requests;
   assert.match(request!.system, new RegExp(`${today().year}, \\d\\d:\\d\\d \\(America/Recife, UTC-03:00\\)`));
   assert.ok(request!.system.includes(`Data ISO: ${today().toISODate()}`));
   assert.ok(request!.system.includes("Escritório Modelo"));
-  assert.deepEqual(request!.tools.sort(), ["agendar_reuniao", "cancelar_reuniao", "chamar_humano", "confirmar_presenca", "consultar_agenda", "remarcar_reuniao"]);
+  assert.deepEqual(request!.tools.sort(), ["agendar_reuniao", "cancelar_reuniao", "chamar_humano", "confirmar_presenca", "consultar_agenda", "entrar_na_fila", "remarcar_reuniao", "sair_da_fila"]);
 });
 
 test("consulta, combina com o cliente e agenda", async () => {
@@ -715,7 +715,7 @@ test("sem a agenda conectada, a IA não tem ferramentas de agendamento", async (
     await offline.post(upsert({ text: "oi" }));
     await offline.conversation.idle();
     assert.deepEqual(offline.gemini.requests[0]!.tools, ["chamar_humano"]);
-    assert.doesNotMatch(offline.gemini.requests[0]!.system, /agendar_reuniao|consultar_agenda|remarcar_reuniao|cancelar_reuniao|confirmar_presenca/);
+    assert.doesNotMatch(offline.gemini.requests[0]!.system, /agendar_reuniao|consultar_agenda|remarcar_reuniao|cancelar_reuniao|confirmar_presenca|entrar_na_fila/);
     assert.match(offline.gemini.requests[0]!.system, /quiser cancelar ou remarcar/);
     assert.match(offline.gemini.requests[0]!.system, /não tem acesso à agenda/);
   } finally {

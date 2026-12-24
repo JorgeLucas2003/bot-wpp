@@ -92,6 +92,8 @@ const schema = z
     BACKUP_KEEP_DAYS: z.coerce.number().int().positive().default(7),
 
     REMINDERS_ENABLED: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),
+    // A mensagem uma hora depois da reunião, para quem não tem a próxima marcada.
+    FOLLOW_UP_ENABLED: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),
     REMINDER_CRON: z.string().default("*/10 * * * *").refine((cron) => isValidCron(cron), "expressão cron inválida"),
   })
   .refine((env) => env.BUSINESS_START < env.BUSINESS_END, {

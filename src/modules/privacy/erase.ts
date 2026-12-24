@@ -26,7 +26,7 @@ export async function findClient(db: Db, phone: string): Promise<ClientData[]> {
 export async function eraseClient(db: Db, contactId: string): Promise<void> {
   await db.$transaction([
     db.appointment.deleteMany({ where: { contactId } }),
-    db.contact.delete({ where: { id: contactId } }), // as mensagens vão junto
+    db.contact.delete({ where: { id: contactId } }), // as mensagens e a fila de espera vão junto
   ]);
   await compact(db);
 }

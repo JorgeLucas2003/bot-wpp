@@ -10,10 +10,12 @@ import { createAdminAlert, type AdminAlert } from "./admin-alert.js";
 import { Agent } from "./agent.js";
 import type { Attendance } from "../reminders/attendance.js";
 import { readFile } from "./file-reader.js";
+import type { WaitlistService } from "../waitlist/waitlist.service.js";
 import type { GeminiClient } from "./gemini.client.js";
 import { agendarReuniao } from "./tools/agendar-reuniao.js";
 import { cancelarReuniao, remarcarReuniao } from "./tools/mudar-reuniao.js";
 import { confirmarPresenca } from "./tools/confirmar-presenca.js";
+import { entrarNaFila, sairDaFila } from "./tools/fila-de-espera.js";
 import { chamarHumano } from "./tools/chamar-humano.js";
 import { consultarAgenda } from "./tools/consultar-agenda.js";
 import { Confirmations } from "./tools/confirmations.js";
@@ -23,6 +25,8 @@ interface Ai {
   buildReply: BuildReply;
   readMedia: ReadMedia;
   alertAdmin: AdminAlert;
+  /** Esquece a pergunta sem resposta: um "sim" a uma mensagem que o bot mandou depois não pode valer para ela. */
+  forgetQuestion(contactId: string): void;
 }
 
 export function createAi(deps: {
@@ -33,10 +37,11 @@ export function createAi(deps: {
   /** null enquanto a agenda não está conectada: a IA atende, mas não agenda. */
   booking: BookingService | null;
   attendance: Attendance | null;
+  waitlist: WaitlistService | null;
   businessInfo: string;
   log: Logger;
 }): Ai {
-  const { env, db, evolution, gemini, booking, attendance, businessInfo, log } = deps;
+  const { env, db, evolution, gemini, booking, attendance, waitlist, businessInfo, log } = deps;
   const alertAdmin = createAdminAlert(evolution, env.ADMIN_WHATSAPP);
   const offered = new OfferedSlots();
   const confirmations = new Confirmations(env.TIMEZONE);
@@ -53,12 +58,14 @@ export function createAi(deps: {
         ]
       : []),
     ...(attendance ? [confirmarPresenca(attendance, env.TIMEZONE)] : []),
+    ...(waitlist ? [entrarNaFila(waitlist, offered, env.TIMEZONE), sairDaFila(waitlist)] : []),
     chamarHumano(db, alertAdmin, env.HANDOFF_PAUSE_HOURS),
   ];
 
   return {
     alertAdmin,
-    buildReply: new Agent(db, gemini, tools, confirmations, booking, alertAdmin, env, businessInfo, privacyNotice(env), log).reply,
+    forgetQuestion: (contactId) => confirmations.clear(contactId),
+    buildReply: new Agent(db, gemini, tools, confirmations, booking, waitlist, alertAdmin, env, businessInfo, privacyNotice(env), log).reply,
     readMedia: async ({ kind, source }) => {
       const media = await evolution.downloadMedia(source);
       return kind === "audio" ? gemini.transcribe(media) : readFile(gemini, media);

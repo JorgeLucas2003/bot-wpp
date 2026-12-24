@@ -5,6 +5,7 @@ O que o bot já faz, o que cada escritório precisa decidir e o que deve passar 
 ## O que o bot faz
 
 - **Avisa:** junto da primeira resposta, o cliente fica sabendo que fala com uma assistente virtual, que a IA do Google processa as mensagens, os áudios, as imagens e os documentos, o que é guardado, por quanto tempo e que pode pedir a exclusão. O bot registra quando o aviso saiu.
+- **Fila de espera:** guarda o período que o cliente quer e apaga o pedido quando ele passa. A exclusão de um cliente leva os pedidos junto.
 - **Apaga no prazo:** mensagens e reuniões passadas saem do banco antes de completar `DATA_RETENTION_DAYS` (180 dias), já contando as cópias de segurança. Um contato sem mensagens nem reuniões sai junto.
 - **Atende pedidos:** se o cliente pedir para ver, corrigir ou apagar os dados, a IA chama uma pessoa da equipe. Ela não apaga nada sozinha.
 - **Lê fotos e PDFs sem guardá-los:** o arquivo vai para a IA do Google, e o bot grava só um resumo, instruído a deixar de fora nomes de pessoas, documentos, contas, endereços e dados de saúde. CPF, CNPJ, cartão, boleto e e-mail também são retirados pelo código. A IA pode falhar, então trate o resumo como dado do cliente. O original continua no celular do escritório. Para não enviar arquivos à IA, use `READ_FILES=false`.

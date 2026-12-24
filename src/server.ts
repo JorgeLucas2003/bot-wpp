@@ -20,9 +20,11 @@ const db = createDb(env.DATABASE_URL);
 const booking = isGoogleConfigured(env) ? new BookingService(db, new GoogleCalendarClient(env), env, log) : null;
 const gemini = env.GEMINI_API_KEY ? new GeminiClient(env) : null;
 const businessInfo = loadBusinessInfo();
-const { server, conversation, reminders, maintenance, team } = createApp({ env, db, log, gemini, booking, businessInfo });
+const { server, conversation, reminders, followUp, waitlist, maintenance, team } = createApp({ env, db, log, gemini, booking, businessInfo });
 
 let stopReminders: (() => Promise<void>) | undefined;
+let stopFollowUp: (() => Promise<void>) | undefined;
+let stopWaitlist: (() => Promise<void>) | undefined;
 let stopTeam: (() => Promise<void>) | undefined;
 let stopMaintenance: (() => Promise<void>) | undefined;
 let stopping = false;
@@ -30,6 +32,8 @@ async function shutdown(): Promise<void> {
   if (stopping) return;
   stopping = true;
   await stopReminders?.();
+  await stopFollowUp?.();
+  await stopWaitlist?.();
   await stopMaintenance?.();
   await stopTeam?.();
   await server.close();
@@ -54,6 +58,9 @@ if (reminders && env.REMINDERS_ENABLED) {
   void reminders.run(); // não espera a primeira rodada do cron depois de ficar fora do ar
 }
 
+if (env.FOLLOW_UP_ENABLED) stopFollowUp = followUp?.start();
+// Só a IA põe alguém na fila.
+if (gemini && env.AI_ENABLED) stopWaitlist = waitlist?.start();
 if (env.ADMIN_WHATSAPP && env.TEAM_SUMMARY_TIME) stopTeam = team.start();
 
 stopMaintenance = maintenance.start();

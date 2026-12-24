@@ -5,6 +5,7 @@
 // Com SEM_AGENDA=1, a IA atende como se a agenda ainda não estivesse conectada.
 import { existsSync, readFileSync } from "node:fs";
 import { extname } from "node:path";
+import { DateTime } from "luxon";
 import { createInterface } from "node:readline";
 import { loadBusinessInfo } from "../src/modules/ai/prompt.js";
 import { ADMIN, createHarness } from "./harness.js";
@@ -25,6 +26,8 @@ const bot = await createHarness(
   { ai: "real", businessInfo: loadBusinessInfo(), calendar: process.env.SEM_AGENDA !== "1", logLevel: process.env.DETALHES === "1" ? "info" : "error" },
 );
 const jid = "5581900000001@s.whatsapp.net";
+
+const BUSY = "Ocupado (simulado)";
 
 const TYPES: Record<string, string> = {
   ".pdf": "application/pdf",
@@ -60,7 +63,27 @@ async function remind(): Promise<void> {
   }
 }
 
-console.log('Você é o cliente. Escreva e tecle Enter. Para receber o lembrete da próxima reunião, escreva "/lembrete". Para mandar uma foto ou um PDF, escreva "/arquivo" e o caminho. Para sair, escreva "sair".\n');
+/** Enche um dia da agenda, para testar a fila de espera. */
+function fill(day: string): void {
+  const date = DateTime.fromISO(day, { zone: bot.env.TIMEZONE });
+  if (!date.isValid) return console.log("\nUse a data assim: /lotar 2026-12-28");
+  bot.google.addEvent(BUSY, date.startOf("day").toJSDate(), date.endOf("day").toJSDate());
+  console.log("\n(o dia ficou cheio)");
+}
+
+/** Esvazia os dias lotados e roda a fila como se fosse meio-dia. */
+async function free(): Promise<void> {
+  for (const [id, event] of bot.google.events) if (event.summary === BUSY) bot.google.events.delete(id);
+  await bot.waitlist?.run(DateTime.now().setZone(bot.env.TIMEZONE).set({ hour: 12 }).toJSDate());
+}
+
+/** Roda a mensagem depois da reunião como se a próxima tivesse acabado há 1 hora. */
+async function afterMeeting(): Promise<void> {
+  const next = await bot.db.appointment.findFirst({ where: { status: "CONFIRMED" }, orderBy: { startsAt: "asc" } });
+  if (next) await bot.followUp?.run(new Date(next.endsAt.getTime() + 3_600_000));
+}
+
+console.log('Você é o cliente. Escreva e tecle Enter. Para receber o lembrete da próxima reunião, escreva "/lembrete". Para mandar uma foto ou um PDF, escreva "/arquivo" e o caminho. Para testar a fila de espera, "/lotar 2026-12-28" e "/vagar". Para a mensagem depois da reunião, "/depois". Para sair, escreva "sair".\n');
 const input = createInterface({ input: process.stdin, output: process.stdout, prompt: "Você: " });
 input.prompt();
 
@@ -71,13 +94,16 @@ for await (const line of input) {
     const before = bot.evolution.sent.length;
     let delivered = true;
     if (text === "/lembrete") await remind();
+    else if (text === "/vagar") await free();
+    else if (text === "/depois") await afterMeeting();
+    else if (text.startsWith("/lotar")) fill(text.slice(6).trim());
     else if (text.startsWith("/arquivo ")) delivered = await sendFile(text.slice(9).trim().replace(/^"|"$/g, ""));
     else await bot.post(upsert({ jid, name: "Cliente", text }));
     await bot.conversation.idle();
     const sent = bot.evolution.sent.slice(before);
     for (const m of sent) console.log(`\n${m.number === ADMIN ? "→ Alerta para o administrador" : "Bot"}: ${m.text}`);
-    if (sent.length === 0 && delivered) {
-      const reason = text === "/lembrete" ? "não há lembrete para enviar" : "o bot está pausado: a conversa foi passada para uma pessoa";
+    if (sent.length === 0 && delivered && !text.startsWith("/lotar")) {
+      const reason = text.startsWith("/") ? "não há nada para enviar" : "o bot está pausado: a conversa foi passada para uma pessoa";
       console.log(`\n(${reason})`);
     }
     console.log();
