@@ -51,14 +51,14 @@ function pick(request: GeminiRequest): string {
   return `${day.slice(0, 10)}T${times.at(-1)}`;
 }
 
-test("a IA recebe data e hora de Recife, os dados do escritório e as três ferramentas", async () => {
+test("a IA recebe data e hora de Recife, os dados do escritório e as cinco ferramentas", async () => {
   bot.gemini.brain = () => say("Olá!");
   assert.deepEqual(await send("oi"), ["Olá!"]);
   const [request] = bot.gemini.requests;
   assert.match(request!.system, new RegExp(`${today().year}, \\d\\d:\\d\\d \\(America/Recife, UTC-03:00\\)`));
   assert.ok(request!.system.includes(`Data ISO: ${today().toISODate()}`));
   assert.ok(request!.system.includes("Escritório Modelo"));
-  assert.deepEqual(request!.tools.sort(), ["agendar_reuniao", "chamar_humano", "consultar_agenda"]);
+  assert.deepEqual(request!.tools.sort(), ["agendar_reuniao", "cancelar_reuniao", "chamar_humano", "consultar_agenda", "remarcar_reuniao"]);
 });
 
 test("consulta, combina com o cliente e agenda", async () => {
@@ -267,6 +267,124 @@ test("reconhece um sim claro", () => {
   }
 });
 
+const local = (date: Date) => DateTime.fromJSDate(date, { zone: "America/Recife" }).toFormat("yyyy-MM-dd'T'HH:mm");
+
+/** Marca uma reunião e devolve o que ficou no banco. */
+async function scheduled() {
+  await askToConfirm();
+  await send("sim");
+  return bot.db.appointment.findFirstOrThrow();
+}
+
+test("remarca só depois do sim, no mesmo evento, e avisa a equipe", async () => {
+  const meeting = await scheduled();
+  const reuniao = local(meeting.startsAt);
+  let novo_horario = "";
+  bot.gemini.brain = (r) => {
+    if (lastResult(r)?.name === "consultar_agenda") novo_horario = pick(r);
+    return novo_horario ? use("remarcar_reuniao", { reuniao, novo_horario }) : use("consultar_agenda", period());
+  };
+  const [question] = await send("preciso mudar minha reunião para o último horário");
+  assert.match(question!, /^Confira a mudança de horário:\n\n\*Assunto:\* Consulta\n\*De:\* .*\n\*Para:\* .*\n\nPosso remarcar\?$/);
+  assert.match((await send("quanto custa?"))[0]!, /responda \*sim\*/);
+  assert.equal((await bot.db.appointment.findFirstOrThrow()).startsAt.getTime(), meeting.startsAt.getTime());
+  assert.equal(alerts().length, 0);
+  bot.gemini.requests.length = 0;
+  const [done] = await send("sim, pode mudar");
+  assert.ok(bot.gemini.requests[0]!.system.includes(JSON.stringify({ reuniao, novo_horario })));
+  assert.match(done!, /^Reunião remarcada![^]*meet\.google\.com[^]*maria@example\.com/);
+  const after = await bot.db.appointment.findMany();
+  assert.equal(after.length, 1);
+  assert.equal(local(after[0]!.startsAt), novo_horario);
+  assert.equal(bot.google.active().length, 1);
+  assert.equal(alerts().length, 1);
+  assert.match(alerts()[0]!, /remarcada pelo cliente[^]*De: [^]*Para: /);
+  assert.equal((await contact()).pausedUntil, null);
+});
+
+test("cancela só depois do sim, e avisa a equipe", async () => {
+  const meeting = await scheduled();
+  const cancel = () => use("cancelar_reuniao", { reuniao: local(meeting.startsAt) });
+  bot.gemini.brain = () => [...cancel(), ...cancel()];
+  assert.match((await send("quero cancelar"))[0]!, /quer cancelar:\n\n\*Quando:\* .*\n\*Assunto:\* Consulta\n\nPosso cancelar\?$/);
+  assert.match((await send("não, pode manter"))[0]!, /responda \*sim\*/);
+  assert.equal(bot.google.active().length, 1);
+  assert.match((await send("pode cancelar"))[0]!, /^Reunião cancelada\./);
+  assert.equal(bot.google.active().length, 0);
+  assert.match(alerts()[0]!, /cancelada pelo cliente/);
+  assert.match(bot.gemini.requests.at(-1)!.system, /Cancelamento aguardando a confirmação/);
+});
+
+test("um sim dado a outra pergunta não cancela a reunião", async () => {
+  const meeting = await scheduled();
+  const cancel = () => use("cancelar_reuniao", { reuniao: local(meeting.startsAt) });
+  bot.gemini.brain = cancel;
+  await send("quero cancelar");
+  bot.gemini.brain = () => say("Tudo bem, ela continua marcada. Quer saber mais sobre os serviços?");
+  await send("deixa, não cancela");
+  bot.gemini.brain = cancel;
+  assert.match((await send("sim"))[0]!, /Posso cancelar\?$/);
+  assert.equal(bot.google.active().length, 1);
+});
+
+test("a IA não muda para um horário não consultado nem mexe em reunião que não existe", async () => {
+  const meeting = await scheduled();
+  await bot.restart(); // esquece o que foi consultado
+  const refusals: string[] = [];
+  const attempt = async (name: string, args: Record<string, string>) => {
+    bot.gemini.brain = (r) => {
+      const result = lastResult(r);
+      if (!result) return use(name, args);
+      refusals.push(result.response.erro);
+      return say("ok");
+    };
+    await send("muda aí");
+  };
+  const reuniao = local(meeting.startsAt);
+  const other = local(new Date(meeting.startsAt.getTime() - 45 * 60_000));
+  await attempt("remarcar_reuniao", { reuniao, novo_horario: "2027-06-01T09:00" });
+  await attempt("remarcar_reuniao", { reuniao, novo_horario: reuniao });
+  await attempt("remarcar_reuniao", { reuniao: other, novo_horario: reuniao });
+  await attempt("cancelar_reuniao", { reuniao: other });
+  await attempt("cancelar_reuniao", { reuniao: "amanhã" });
+  assert.deepEqual(refusals, ["horario_nao_consultado", "mesmo_horario", "reuniao_nao_encontrada", "reuniao_nao_encontrada", "data_invalida"]);
+  assert.equal(bot.google.active().length, 1);
+});
+
+test("se o Google falhar ao cancelar, o cliente não ouve que foi cancelada", async () => {
+  const meeting = await scheduled();
+  let refusal: any;
+  bot.gemini.brain = (r) => {
+    if (!lastResult(r)) return use("cancelar_reuniao", { reuniao: local(meeting.startsAt) });
+    refusal = lastResult(r)!.response;
+    return say("Tive um problema técnico.");
+  };
+  await send("cancela");
+  bot.google.failNextChange = "before";
+  assert.deepEqual(await send("sim"), ["Tive um problema técnico."]);
+  assert.equal(refusal.erro, "falha_tecnica");
+  assert.equal(alerts().length, 0);
+  assert.equal((await bot.db.appointment.findFirstOrThrow()).status, "CONFIRMED");
+});
+
+test("se o aviso à equipe não sair, o cliente ainda recebe a confirmação do cancelamento", async () => {
+  const meeting = await scheduled();
+  bot.gemini.brain = () => use("cancelar_reuniao", { reuniao: local(meeting.startsAt) });
+  await send("cancela");
+  bot.evolution.failures = 1;
+  assert.match((await send("sim"))[0]!, /^Reunião cancelada\./);
+});
+
+test("o sim depende da pergunta", () => {
+  for (const yes of ["sim", "pode cancelar", "cancela", "quero cancelar", "sim, desmarca por favor", "👍"]) assert.ok(isClearYes(yes, "cancelar"), yes);
+  for (const no of ["não cancela", "pode manter", "pode remarcar", "pode marcar", "vou sim", "deixa", "", "cancela?", "quero"]) {
+    assert.ok(!isClearYes(no, "cancelar"), no);
+  }
+  for (const yes of ["sim", "pode mudar", "remarca", "isso, pode trocar"]) assert.ok(isClearYes(yes, "remarcar"), yes);
+  for (const no of ["pode cancelar", "pode manter", "sim, mas mais tarde", "pode ser às 10h"]) assert.ok(!isClearYes(no, "remarcar"), no);
+  for (const no of ["pode cancelar", "pode remarcar"]) assert.ok(!isClearYes(no), no);
+});
+
 test("a IA vê a mudança feita direto na agenda, e o link da reunião", async () => {
   await askToConfirm();
   await send("sim");
@@ -403,7 +521,8 @@ test("sem a agenda conectada, a IA não tem ferramentas de agendamento", async (
     await offline.post(upsert({ text: "oi" }));
     await offline.conversation.idle();
     assert.deepEqual(offline.gemini.requests[0]!.tools, ["chamar_humano"]);
-    assert.doesNotMatch(offline.gemini.requests[0]!.system, /agendar_reuniao|consultar_agenda/);
+    assert.doesNotMatch(offline.gemini.requests[0]!.system, /agendar_reuniao|consultar_agenda|remarcar_reuniao|cancelar_reuniao/);
+    assert.match(offline.gemini.requests[0]!.system, /quiser cancelar ou remarcar/);
     assert.match(offline.gemini.requests[0]!.system, /não tem acesso à agenda/);
   } finally {
     await offline.close();

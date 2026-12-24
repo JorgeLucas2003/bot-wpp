@@ -111,6 +111,16 @@ try {
   check("um lembrete 24 horas antes, sem repetir", (await remind(24)) === 1 && (await remind(23.8)) === 0);
   check("outro 2 horas antes, sem repetir", (await remind(2)) === 1 && (await remind(1.8)) === 0);
   check("a reunião foi mesmo criada", meeting.ok);
+
+  title("8. João remarca e depois cancela");
+  const newTime = (await week()).filter((s) => s.start > later.start)[1]!;
+  const moved = await booking.reschedule(joao.id, later.start, newTime.start);
+  console.log(`   Novo horário: ${when(newTime.start)}`);
+  check("a mesma reunião muda de horário, com o mesmo link", moved.ok && meeting.ok && moved.appointment.meetUrl === meeting.appointment.meetUrl);
+  const afterMove = await week();
+  check("o horário antigo volta para a lista, e o novo sai", has(afterMove, later.start) && !has(afterMove, newTime.start));
+  check("a Maria não consegue cancelar a reunião do João", !(await booking.cancel(maria.id, newTime.start)).ok);
+  check("o João consegue, e o horário volta para a lista", (await booking.cancel(joao.id, newTime.start)).ok && has(await week(), newTime.start));
 } finally {
   await bot.close();
 }

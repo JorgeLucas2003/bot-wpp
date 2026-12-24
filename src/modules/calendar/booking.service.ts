@@ -29,11 +29,19 @@ export type BookingRefusal =
 
 export type BookingRules = BusinessHours & Pick<Env, "MIN_NOTICE_HOURS" | "MAX_MEETINGS_PER_CLIENT">;
 
-type BookingResult = { ok: true; appointment: Appointment } | { ok: false; reason: BookingRefusal };
+type Refused<Reason> = { ok: false; reason: Reason };
+type BookingResult = { ok: true; appointment: Appointment } | Refused<BookingRefusal>;
+/** Alguém pode ter apagado ou mudado a reunião enquanto o cliente decidia. */
+type ChangeRefusal = "reuniao_nao_encontrada";
+type RescheduleResult = { ok: true; appointment: Appointment } | Refused<BookingRefusal | ChangeRefusal>;
+type CancelResult = { ok: true } | Refused<ChangeRefusal>;
 
 const slotKey = (start: Date) => start.toISOString();
 
 export class BookingService {
+  /** Reuniões que o bot está mudando agora: conferir com o Google no meio do caminho desfaria a mudança. */
+  private readonly changing = new Set<string>();
+
   constructor(
     private readonly db: Db,
     private readonly google: GoogleCalendarClient,
@@ -73,6 +81,59 @@ export class BookingService {
     return { ok: true, appointment: await this.createEvent(reserved) };
   }
 
+  /**
+   * Muda uma reunião do cliente para outro horário da grade. `from` é o horário que ele viu:
+   * se a reunião já não está nele, nada muda.
+   */
+  async reschedule(contactId: string, from: Date, to: Date): Promise<RescheduleResult> {
+    const slot = slotStartingAt(to, this.hours);
+    if (!slot) return { ok: false, reason: "fora_do_horario_de_atendimento" };
+    if (slot.start <= new Date()) return { ok: false, reason: "horario_passado" };
+    const appointment = await this.findUpcoming(contactId, from);
+    if (!appointment) return { ok: false, reason: "reuniao_nao_encontrada" };
+    if (slot.start.getTime() === appointment.startsAt.getTime()) return { ok: true, appointment };
+    if (slot.start < this.earliestStart()) return { ok: false, reason: "pouca_antecedencia" };
+    if (await this.currentHolder(slot)) return { ok: false, reason: "horario_ocupado" };
+    const busy = await this.google.busy(slot);
+    if (busy.some((b) => overlaps(slot, b))) return { ok: false, reason: "horario_ocupado" };
+
+    return this.whileChanging(appointment.id, async () => {
+      const reserved = await this.claimSlot(appointment, slot);
+      if (!reserved) return { ok: false, reason: "horario_ocupado" };
+      const moved = await this.moveEvent(reserved, slot);
+      // Quem acabou de escolher um horário próximo não precisa ser lembrado dele em seguida.
+      const now = new Date();
+      const past = (hours: number) => (addHours(slot.start, -hours) <= now ? now : null);
+      const data = { reminder24hSentAt: past(24), reminder2hSentAt: past(2) };
+      return { ok: true, appointment: await this.db.appointment.update({ where: { id: moved.id }, data }) };
+    });
+  }
+
+  /** Cancela a reunião do cliente que começa em `start`, no Google e no banco. */
+  async cancel(contactId: string, start: Date): Promise<CancelResult> {
+    const appointment = await this.findUpcoming(contactId, start);
+    if (!appointment) return { ok: false, reason: "reuniao_nao_encontrada" };
+    return this.whileChanging(appointment.id, async () => {
+      try {
+        await this.google.remove(appointment.googleEventId);
+      } catch (error) {
+        // Como na criação, a resposta pode ter se perdido depois de o Google apagar o evento.
+        if (await this.google.get(appointment.googleEventId)) throw error;
+      }
+      await this.release(appointment);
+      return { ok: true };
+    });
+  }
+
+  /** A reunião futura do cliente nesse horário, já conferida com o Google. */
+  async findUpcoming(contactId: string, start: Date): Promise<Appointment | null> {
+    if (start <= new Date()) return null;
+    const found = await this.db.appointment.findFirst({ where: { contactId, status: "CONFIRMED", startsAt: start } });
+    if (!found) return null;
+    const synced = await this.sync(found);
+    return synced.status === "CONFIRMED" && synced.startsAt.getTime() === start.getTime() ? synced : null;
+  }
+
   /** O cliente já tem todas as reuniões futuras que pode ter. */
   async atLimit(contactId: string): Promise<boolean> {
     const count = await this.db.appointment.count({
@@ -102,6 +163,11 @@ export class BookingService {
    * Uma reunião remarcada volta a ter direito aos dois lembretes.
    */
   async sync(appointment: Appointment): Promise<Appointment> {
+    if (this.changing.has(appointment.id)) return appointment;
+    return this.syncNow(appointment);
+  }
+
+  private async syncNow(appointment: Appointment): Promise<Appointment> {
     const event = await this.google.get(appointment.googleEventId);
     return event ? this.confirm(appointment, event) : this.release(appointment);
   }
@@ -151,6 +217,36 @@ export class BookingService {
     }
   }
 
+  private async whileChanging<T>(id: string, change: () => Promise<T>): Promise<T> {
+    this.changing.add(id);
+    try {
+      return await change();
+    } finally {
+      this.changing.delete(id);
+    }
+  }
+
+  /** Guarda o horário novo antes de falar com o Google. O antigo continua ocupado na agenda até a mudança. */
+  private async claimSlot(appointment: Appointment, slot: Interval): Promise<Appointment | null> {
+    try {
+      return await this.db.appointment.update({ where: { id: appointment.id }, data: { slotKey: slotKey(slot.start) } });
+    } catch (error) {
+      if (isUniqueViolation(error)) return null; // outro cliente chegou primeiro
+      throw error;
+    }
+  }
+
+  private async moveEvent(appointment: Appointment, slot: Interval): Promise<Appointment> {
+    try {
+      return await this.confirm(appointment, await this.google.move(appointment.googleEventId, slot));
+    } catch (error) {
+      // Se a mudança valeu e só a resposta se perdeu, segue. Se não valeu, isto devolve o horário guardado.
+      const synced = await this.syncNow(appointment);
+      if (synced.status === "CONFIRMED" && synced.startsAt.getTime() === slot.start.getTime()) return synced;
+      throw error;
+    }
+  }
+
   private async createEvent(appointment: Appointment): Promise<Appointment> {
     try {
       const event = await this.google.create({
@@ -173,8 +269,11 @@ export class BookingService {
 
   private async confirm(appointment: Appointment, event: CalendarEvent): Promise<Appointment> {
     const moved = event.start.getTime() !== appointment.startsAt.getTime();
+    // Diferente se o bot caiu no meio de uma remarcação. Nulo é a colisão tratada abaixo.
+    const wrongKey = appointment.slotKey !== null && appointment.slotKey !== slotKey(event.start);
     const changed =
       moved ||
+      wrongKey ||
       appointment.status !== "CONFIRMED" ||
       event.end.getTime() !== appointment.endsAt.getTime() ||
       event.meetUrl !== appointment.meetUrl;

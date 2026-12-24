@@ -10,7 +10,7 @@ export function chamarHumano(db: Db, alertAdmin: AdminAlert, pauseHours: number)
     name: "chamar_humano",
     description:
       "Passa a conversa para uma pessoa da equipe e pausa o atendimento automático. Use quando o cliente pedir " +
-      "uma pessoa, quiser cancelar ou remarcar, reclamar, ou perguntar algo que você não sabe.",
+      "uma pessoa, reclamar, ou perguntar algo que você não sabe.",
     parameters: z.object({
       resumo_conversa: z.string().trim().min(1).describe("Resumo do que o cliente precisa, para quem vai assumir"),
     }),

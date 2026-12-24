@@ -3,7 +3,7 @@ import { DateTime } from "luxon";
 import type { Appointment, Contact } from "../../generated/prisma/client.js";
 import { formatDateTime } from "../../lib/time.js";
 import type { BookingRules } from "../calendar/booking.service.js";
-import type { BookingRequest } from "./tools/confirmations.js";
+import type { Request } from "./tools/confirmations.js";
 
 /** Lê negocio.md sem os comentários de instrução. */
 export function loadBusinessInfo(path = "negocio.md"): string {
@@ -20,13 +20,13 @@ export function buildSystemPrompt(input: {
   privacyNotice: string;
   contact: Contact;
   upcoming: Appointment[];
-  pending: BookingRequest | null;
+  pending: Request | null;
   /** false enquanto a agenda não está conectada. */
   canSchedule: boolean;
 }): string {
   const { hours, contact } = input;
   const now = DateTime.fromJSDate(input.now, { zone: hours.TIMEZONE }).setLocale("pt-BR");
-  const meetings = input.upcoming.map((a) => `- ${formatDateTime(a.startsAt, hours.TIMEZONE)}: ${a.subject}${a.meetUrl ? ` (link: ${a.meetUrl})` : ""}`);
+  const meetings = input.upcoming.map((a) => `- ${formatDateTime(a.startsAt, hours.TIMEZONE)} (${isoLocal(a.startsAt, hours.TIMEZONE)}): ${a.subject}${a.meetUrl ? ` (link: ${a.meetUrl})` : ""}`);
 
   return `Você é a assistente virtual de atendimento do escritório descrito abaixo.
 Seu objetivo é acolher o cliente no WhatsApp, tirar dúvidas iniciais com clareza e ${
@@ -68,7 +68,7 @@ Chame chamar_humano, com um resumo objetivo da conversa, e avise que alguém da 
 - fizer uma pergunta que exija análise profissional do caso dele. Nunca dê parecer técnico nem prometa resultado;
 - pedir para ver, corrigir ou apagar os dados pessoais dele. Diga que a equipe vai cuidar disso, nunca que já foi feito;
 - já for cliente e perguntar sobre o andamento de um serviço;
-- quiser cancelar ou remarcar uma reunião, mudar os dados de uma já marcada, ou uma reunião presencial.
+- quiser ${input.canSchedule ? "" : "cancelar ou remarcar uma reunião, "}mudar o assunto ou o e-mail de uma reunião já marcada, ou uma reunião presencial.
 
 # O que nunca fazer
 - Citar os nomes das ferramentas ou dizer "vou verificar no sistema". Diga algo como "vou conferir os horários livres aqui".
@@ -89,24 +89,33 @@ const SCHEDULING = `# Como agendar
 4. Peça o que faltar: nome completo e e-mail, que recebe o convite e o link.
 5. Com horário escolhido, nome, e-mail e assunto, chame agendar_reuniao. O sistema mostra os dados e pergunta ao cliente se pode confirmar. Nunca escreva você mesma essa pergunta: quem a faz é agendar_reuniao.
 6. Quando o cliente confirmar, chame agendar_reuniao de novo: o sistema marca e envia a confirmação com o link. Nunca diga por conta própria que uma reunião foi marcada.
-Se uma ferramenta devolver "erro", siga o que está em "detalhes".`;
+Se uma ferramenta devolver "erro", siga o que está em "detalhes".
+
+# Como remarcar ou cancelar
+- Só vale para as reuniões de "Próximas reuniões". Se houver mais de uma e não estiver claro qual, pergunte. Se não houver nenhuma, diga que não encontrou e ofereça marcar uma ou chamar alguém da equipe.
+- Remarcar: chame consultar_agenda, ofereça 2 ou 3 horários e, quando o cliente escolher, chame remarcar_reuniao. Não peça de novo nome, e-mail nem assunto. Nunca use agendar_reuniao para mudar o horário de uma reunião, porque isso criaria outra.
+- Cancelar: se ele pedir claramente para cancelar, chame cancelar_reuniao na hora, sem insistir e sem exigir o motivo. Se só disser que não pode ir, pergunte se ele prefere remarcar ou cancelar.
+- Como ao agendar, a primeira chamada só mostra os dados, e o sistema faz a pergunta. Quando ele confirmar, chame de novo com os mesmos dados. Nunca diga por conta própria que uma reunião foi remarcada ou cancelada.`;
 
 const NO_SCHEDULING = `# Reuniões
 Você não tem acesso à agenda agora: quem combina o horário é a equipe. Nunca fale em horários livres nem diga que você vai marcar ou agendar.
 Se o cliente quiser uma reunião, pergunte o assunto e o melhor dia para ele. Depois chame chamar_humano com essas informações e diga que alguém da equipe vai combinar o horário.`;
 
-function describePending({ name, email, subject, start }: BookingRequest, timezone: string): string {
-  const args = {
-    nome: name,
-    email,
-    data_hora_inicio: DateTime.fromJSDate(start, { zone: timezone }).toFormat("yyyy-MM-dd'T'HH:mm"),
-    assunto: subject,
-  };
+const isoLocal = (date: Date, timezone: string) => DateTime.fromJSDate(date, { zone: timezone }).toFormat("yyyy-MM-dd'T'HH:mm");
+
+function describePending(request: Request, timezone: string): string {
+  const at = (date: Date) => isoLocal(date, timezone);
+  const [title, tool, args] =
+    request.kind === "agendar"
+      ? ["Reunião aguardando a confirmação do cliente (ainda NÃO está marcada)", "agendar_reuniao", { nome: request.name, email: request.email, data_hora_inicio: at(request.start), assunto: request.subject }]
+      : request.kind === "remarcar"
+        ? ["Mudança de horário aguardando a confirmação do cliente (ainda NÃO foi feita)", "remarcar_reuniao", { reuniao: at(request.from), novo_horario: at(request.to) }]
+        : ["Cancelamento aguardando a confirmação do cliente (a reunião ainda está de pé)", "cancelar_reuniao", { reuniao: at(request.start) }];
   return `
-# Reunião aguardando a confirmação do cliente (ainda NÃO está marcada)
+# ${title}
 ${JSON.stringify(args)}
-- Se ele confirmar, chame agendar_reuniao com exatamente estes dados.
-- Se ele mudar algum dado, chame agendar_reuniao na hora, com o dado novo e os demais iguais.
+- Se ele confirmar, chame ${tool} com exatamente estes dados.
+${request.kind === "cancelar" ? "- Se ele preferir remarcar, siga \"Como remarcar ou cancelar\"." : `- Se ele mudar algum dado, chame ${tool} na hora, com o dado novo e os demais iguais.`}
 - Se ele desistir ou perguntar outra coisa, responda normalmente.
 `;
 }

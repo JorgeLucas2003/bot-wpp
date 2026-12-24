@@ -10,6 +10,7 @@ import { createAdminAlert, type AdminAlert } from "./admin-alert.js";
 import { Agent } from "./agent.js";
 import type { GeminiClient } from "./gemini.client.js";
 import { agendarReuniao } from "./tools/agendar-reuniao.js";
+import { cancelarReuniao, remarcarReuniao } from "./tools/mudar-reuniao.js";
 import { chamarHumano } from "./tools/chamar-humano.js";
 import { consultarAgenda } from "./tools/consultar-agenda.js";
 import { Confirmations } from "./tools/confirmations.js";
@@ -35,11 +36,16 @@ export function createAi(deps: {
   const alertAdmin = createAdminAlert(evolution, env.ADMIN_WHATSAPP);
   const offered = new OfferedSlots();
   const confirmations = new Confirmations(env.TIMEZONE);
+  // A mudança já foi feita: se o aviso não sair, o cliente não pode receber uma mensagem de erro por isso.
+  const notifyTeam: AdminAlert = (...alert) =>
+    alertAdmin(...alert).catch((err) => log.error({ err }, "não consegui avisar o administrador"));
   const tools = [
     ...(booking
       ? [
           consultarAgenda(booking, offered, env.TIMEZONE),
           agendarReuniao(db, booking, offered, confirmations, env.TIMEZONE),
+          remarcarReuniao(booking, offered, confirmations, notifyTeam, env.TIMEZONE),
+          cancelarReuniao(booking, confirmations, notifyTeam, env.TIMEZONE),
         ]
       : []),
     chamarHumano(db, alertAdmin, env.HANDOFF_PAUSE_HOURS),
