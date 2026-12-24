@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { DateTime } from "luxon";
-import type { Appointment, Contact } from "../../generated/prisma/client.js";
+import type { Appointment, Contact, WaitlistEntry } from "../../generated/prisma/client.js";
 import { formatDateTime } from "../../lib/time.js";
 import type { BookingRules } from "../calendar/booking.service.js";
 import type { Request } from "./tools/confirmations.js";
@@ -23,6 +23,10 @@ export function buildSystemPrompt(input: {
   pending: Request | null;
   /** O resumo do arquivo que o cliente mandou há pouco, ou null. */
   recentFile: string | null;
+  /** O que o cliente espera na fila. */
+  waiting: WaitlistEntry[];
+  /** O horário que vagou e o bot ofereceu a ele há pouco, ou null. */
+  freedSlot: Date | null;
   /** false enquanto a agenda não está conectada. */
   canSchedule: boolean;
 }): string {
@@ -62,7 +66,7 @@ Reuniões: ${hours.BUSINESS_DAYS.map((d) => WEEKDAYS[d - 1]).join(", ")}, das ${
 Nome no WhatsApp: ${contact.name ?? "desconhecido"}. E-mail: ${contact.email ?? "ainda não informado"}.
 Próximas reuniões (total: ${meetings.length}). A lista é completa: o que o histórico diz que foi marcado ou remarcado já está nela, e não é outra reunião.
 ${meetings.length > 0 ? meetings.join("\n") : "- nenhuma"}
-${input.pending ? describePending(input.pending, hours.TIMEZONE) : ""}
+${describeWaitlist(input.waiting, input.freedSlot, hours.TIMEZONE)}${input.pending ? describePending(input.pending, hours.TIMEZONE) : ""}
 ${input.canSchedule ? SCHEDULING : NO_SCHEDULING}
 
 ${input.privacyNotice ? `# Privacidade
@@ -115,6 +119,10 @@ Se uma ferramenta devolver "erro", siga o que está em "detalhes".
 - Cancelar: se ele pedir claramente para cancelar, chame cancelar_reuniao na hora, sem insistir e sem exigir o motivo. Se só disser que não pode ir, não chame cancelar_reuniao ainda: pergunte se ele prefere remarcar ou cancelar.
 - Como ao agendar, a primeira chamada só mostra os dados, e o sistema faz a pergunta. Quando ele confirmar, chame de novo com os mesmos dados. Nunca diga por conta própria que uma reunião foi remarcada ou cancelada.
 
+# Fila de espera
+- Se o cliente quer um horário ou dia que está cheio, ofereça outros horários e também avisá-lo se vagar. Se ele quiser esperar, chame entrar_na_fila com o período que serve para ele. Nunca diga que ele está na fila sem ter chamado.
+- A fila não reserva nada, e pode ser que o horário não vague. Se ele desistir de esperar, chame sair_da_fila.
+
 # Presença
 O sistema manda um lembrete antes da reunião e pergunta se o cliente vem.
 - Se ele disser que vem, chame confirmar_presenca e depois responda ao que mais ele tiver escrito, como uma pergunta ou o aviso de um atraso.
@@ -126,6 +134,18 @@ Você não tem acesso à agenda agora: quem combina o horário é a equipe. Nunc
 Se o cliente quiser uma reunião, pergunte o assunto e o melhor dia para ele. Depois chame chamar_humano com essas informações e diga que alguém da equipe vai combinar o horário.`;
 
 const isoLocal = (date: Date, timezone: string) => DateTime.fromJSDate(date, { zone: timezone }).toFormat("yyyy-MM-dd'T'HH:mm");
+
+function describeWaitlist(waiting: WaitlistEntry[], freed: Date | null, timezone: string): string {
+  const at = (date: Date) => isoLocal(date, timezone);
+  const lines = waiting.map((e) => `- na fila de espera por um horário de ${at(e.startsFrom)} a ${at(e.startsTo)}`);
+  if (freed) {
+    lines.push(
+      `- O sistema avisou que vagou ${formatDateTime(freed, timezone)} (${at(freed)}). Se ele quiser, chame consultar_agenda nesse dia, com horario_pedido ${at(freed)}. ` +
+        "Se ainda estiver livre, siga \"Como agendar\", ou use remarcar_reuniao se for para trocar uma reunião que ele já tem. Se não estiver, peça desculpas e ofereça outros.",
+    );
+  }
+  return lines.length > 0 ? `${lines.join("\n")}\n` : "";
+}
 
 function describePending(request: Request, timezone: string): string {
   const at = (date: Date) => isoLocal(date, timezone);

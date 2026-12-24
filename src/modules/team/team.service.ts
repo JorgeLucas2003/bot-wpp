@@ -79,6 +79,8 @@ export class TeamService {
     const sections = [`📋 *${when === "hoje" ? "Hoje" : "Amanhã"}, ${day.toFormat("cccc, dd/MM")}*`];
     if (this.booking) sections.push(await this.meetings(day));
     sections.push(await this.waitingList(now));
+    const queue = await this.db.waitlistEntry.count({ where: { offeredAt: null, startsTo: { gt: now } } });
+    if (queue > 0) sections.push(`Pedidos na fila de espera por um horário: ${queue}.`);
     return sections.join("\n\n");
   }
 

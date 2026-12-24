@@ -59,6 +59,10 @@ export function consultarAgenda(booking: BookingService, offered: OfferedSlots, 
       const wanted = horario_pedido ? parseLocal(horario_pedido, timezone)?.toMillis() : undefined;
       // Só com a marca no prompt, o modelo ainda oferecia horários a quem não pode mais mudar a reunião.
       const tooLate = upcoming.length > 0 && !upcoming.some((startsAt) => booking.canChange({ startsAt }));
+      // Só vale esperar pelo que existe na grade, está ocupado e não é a reunião do próprio cliente.
+      const grid = wanted === undefined ? booking.gridStarts(from.toJSDate(), to.toJSDate()) : booking.gridStarts(new Date(wanted), new Date(wanted));
+      const unavailable = new Set([...slots.map((s) => s.start.getTime()), ...upcoming.map((s) => s.getTime())]);
+      const canWait = !tooLate && grid.length > 0 && !grid.some((s) => unavailable.has(s.getTime()));
       return {
         ...(tooLate && { aviso: TOO_LATE }),
         ...(wanted !== undefined && {
@@ -70,6 +74,7 @@ export function consultarAgenda(booking: BookingService, offered: OfferedSlots, 
         ...(wanted === undefined && suggestions.length > 1 && { sugestoes_em_dias_diferentes: suggestions }),
         horarios_livres: Object.fromEntries(days),
         total: slots.length,
+        ...(canWait && { fila_de_espera: "O que o cliente pediu está cheio. Ofereça outros horários e, na mesma mensagem, a opção de avisar se vagar. Se ele quiser esperar, chame entrar_na_fila." }),
         detalhes:
           "Reuniões só começam nos horários listados. Se o cliente não disse dia nem horário, ofereça sugestoes_em_dias_diferentes. Se o cliente pediu um que não está na lista, diga que ele não " +
           "está disponível, com gentileza e sem dizer que está ocupado, e ofereça os de mais_proximos_do_pedido, que vêm do mais perto ao mais longe.",

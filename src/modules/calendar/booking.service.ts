@@ -57,6 +57,21 @@ export class BookingService {
     return freeSlots({ start, end }, await this.google.busy({ start, end }), this.hours);
   }
 
+  /** Os horários da grade que começam de `from` a `to`, incluídos, livres ou não. */
+  gridStarts(from: Date, to: Date): Date[] {
+    const start = new Date(Math.max(from.getTime(), this.earliestStart().getTime()));
+    return freeSlots({ start, end: this.endOf(to) }, [], this.hours).map((slot) => slot.start).filter((s) => s <= to);
+  }
+
+  /** Como `available`, mas `to` é o último início que serve, e não o fim da reunião. */
+  async freeStarts(from: Date, to: Date): Promise<Date[]> {
+    return (await this.available(from, this.endOf(to))).map((slot) => slot.start).filter((start) => start <= to);
+  }
+
+  private endOf(start: Date): Date {
+    return new Date(start.getTime() + this.hours.MEETING_MINUTES * 60_000);
+  }
+
   /** Confere tudo no código, sem confiar no que a IA disse ao cliente. */
   async book(request: BookingRequest): Promise<BookingResult> {
     const slot = slotStartingAt(request.start, this.hours);
@@ -318,7 +333,7 @@ export class BookingService {
       startsAt: event.start,
       endsAt: event.end,
       meetUrl: event.meetUrl,
-      ...(moved && { reminder24hSentAt: null, reminder2hSentAt: null, attendanceConfirmedAt: null }),
+      ...(moved && { reminder24hSentAt: null, reminder2hSentAt: null, attendanceConfirmedAt: null, followUpSentAt: null }),
     };
     const where = { id: appointment.id };
     try {

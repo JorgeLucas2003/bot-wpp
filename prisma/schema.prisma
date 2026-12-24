@@ -52,6 +52,7 @@ model Contact {
 
   messages     Message[]
   appointments Appointment[]
+  waitlist     WaitlistEntry[]
 }
 
 model Message {
@@ -74,6 +75,24 @@ model Message {
 
   @@index([contactId, sentAt]) // buscar as últimas 15
   @@index([role, handledAt])
+}
+
+/// Um pedido na fila de espera: uma reunião que comece entre startsFrom e startsTo.
+model WaitlistEntry {
+  id        String  @id @default(uuid())
+  contactId String
+  contact   Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  startsFrom DateTime
+  startsTo   DateTime
+
+  // O horário que vagou e foi oferecido. Cada pedido rende uma oferta só.
+  offeredStart DateTime?
+  offeredAt    DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@index([contactId])
 }
 
 model Appointment {
@@ -102,6 +121,8 @@ model Appointment {
 
   // Quando o cliente confirmou que vem; volta a nulo se a reunião mudar de horário.
   attendanceConfirmedAt DateTime?
+
+  followUpSentAt DateTime? // a mensagem depois da reunião
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

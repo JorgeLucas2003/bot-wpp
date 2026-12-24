@@ -6,6 +6,7 @@ import { HOUR_MS } from "../../lib/time.js";
 import type { Logger } from "../../lib/logger.js";
 import type { BookingRules, BookingService } from "../calendar/booking.service.js";
 import type { BuildReply, ReplyInput } from "../conversation/reply.js";
+import type { WaitlistService } from "../waitlist/waitlist.service.js";
 import type { AdminAlert } from "./admin-alert.js";
 import type { GeminiClient } from "./gemini.client.js";
 import { buildSystemPrompt } from "./prompt.js";
@@ -32,6 +33,7 @@ export class Agent {
     tools: Tool[],
     private readonly confirmations: Confirmations,
     private readonly booking: BookingService | null,
+    private readonly waitlist: WaitlistService | null,
     private readonly alertAdmin: AdminAlert,
     private readonly hours: BookingRules,
     private readonly businessInfo: string,
@@ -66,6 +68,8 @@ export class Agent {
       }),
       pending: this.confirmations.pending(contact.id),
       recentFile: recentFile(history, text),
+      waiting: (await this.waitlist?.active(contact.id)) ?? [],
+      freedSlot: (await this.waitlist?.recentOffer(contact.id)) ?? null,
       canSchedule: this.tools.has("agendar_reuniao"),
     });
     const contents = [...toContents(history), { role: "user", parts: [{ text: unsigned(text) }] }];
