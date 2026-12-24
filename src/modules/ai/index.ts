@@ -42,12 +42,9 @@ export function createAi(deps: {
       : []),
     chamarHumano(db, alertAdmin, env.HANDOFF_PAUSE_HOURS),
   ];
-  const info = booking
-    ? businessInfo
-    : `${businessInfo}\n\nA agenda está fora do ar: não ofereça horários. Se o cliente quiser marcar, chame chamar_humano.`;
 
   return {
-    buildReply: new Agent(db, gemini, tools, confirmations, alertAdmin, env, info.trim(), log).reply,
+    buildReply: new Agent(db, gemini, tools, confirmations, alertAdmin, env, businessInfo, log).reply,
     transcribe: async (audio) => gemini.transcribe(await evolution.downloadMedia(audio)),
   };
 }

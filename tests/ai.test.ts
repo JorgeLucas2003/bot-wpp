@@ -264,7 +264,8 @@ test("sem a agenda conectada, a IA não tem ferramentas de agendamento", async (
     await offline.post(upsert({ text: "oi" }));
     await offline.conversation.idle();
     assert.deepEqual(offline.gemini.requests[0]!.tools, ["chamar_humano"]);
-    assert.match(offline.gemini.requests[0]!.system, /agenda está fora do ar/);
+    assert.doesNotMatch(offline.gemini.requests[0]!.system, /agendar_reuniao|consultar_agenda/);
+    assert.match(offline.gemini.requests[0]!.system, /não tem acesso à agenda/);
   } finally {
     await offline.close();
   }

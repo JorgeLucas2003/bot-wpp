@@ -54,6 +54,7 @@ export class Agent {
         orderBy: { startsAt: "asc" },
       }),
       pending: this.confirmations.pending(contact.id),
+      canSchedule: this.tools.has("agendar_reuniao"),
     });
     const contents = [...toContents(history), { role: "user", parts: [{ text }] }];
     const turn = Symbol("turno");

@@ -21,7 +21,7 @@ export function agendarReuniao(
       "A primeira chamada não agenda: o sistema mostra os dados ao cliente e pergunta se pode confirmar. " +
       "Quando ele disser que sim, chame de novo com os mesmos dados. Se ele mudar algum dado, chame com o dado novo.",
     parameters: z.object({
-      nome: z.string().trim().min(2).describe("Nome do cliente"),
+      nome: z.string().trim().min(2).describe("Nome completo do cliente"),
       email: z.email().describe("E-mail informado pelo cliente"),
       data_hora_inicio: z.string().describe("Início da reunião: AAAA-MM-DDTHH:MM, no horário do escritório"),
       assunto: z.string().trim().min(3).max(200).describe("Assunto, em poucas palavras"),
