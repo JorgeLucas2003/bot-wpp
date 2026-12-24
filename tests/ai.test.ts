@@ -366,6 +366,28 @@ test("a IA não muda para um horário não consultado nem mexe em reunião que n
   assert.equal(bot.google.active().length, 1);
 });
 
+test("se o prazo acabar antes do sim, a reunião continua e a equipe é chamada", async () => {
+  const meeting = await scheduled();
+  let refusal: any;
+  bot.gemini.brain = (r) => {
+    const result = lastResult(r);
+    if (!result) return use("cancelar_reuniao", { reuniao: local(meeting.startsAt) });
+    if (result.name === "chamar_humano") return say("A equipe foi avisada.");
+    refusal = result.response;
+    return use("chamar_humano", { resumo_conversa: "Quer cancelar em cima da hora" });
+  };
+  assert.match((await send("quero cancelar"))[0]!, /Posso cancelar\?/);
+  bot.env.CHANGE_NOTICE_MINUTES = (meeting.startsAt.getTime() - Date.now()) / 60_000 + 1;
+  try {
+    assert.deepEqual(await send("sim"), ["A equipe foi avisada."]);
+  } finally {
+    bot.env.CHANGE_NOTICE_MINUTES = 30;
+  }
+  assert.equal(refusal.erro, "prazo_encerrado");
+  assert.equal(alerts().length, 1);
+  assert.equal(bot.google.active().length, 1);
+});
+
 test("se o Google falhar ao cancelar, o cliente não ouve que foi cancelada", async () => {
   const meeting = await scheduled();
   let refusal: any;

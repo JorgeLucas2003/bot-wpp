@@ -17,7 +17,7 @@ if (!key) {
 }
 
 const optional = Object.fromEntries(
-  ["GEMINI_MODEL", "GEMINI_TRANSCRIBE_MODEL"].flatMap((name) => (process.env[name] ? [[name, process.env[name]!]] : [])),
+  ["GEMINI_MODEL", "GEMINI_TRANSCRIBE_MODEL", "CHANGE_NOTICE_MINUTES"].flatMap((name) => (process.env[name] ? [[name, process.env[name]!]] : [])),
 );
 const bot = await createHarness(
   { GEMINI_API_KEY: key, DEBOUNCE_SECONDS: "1", ...optional },

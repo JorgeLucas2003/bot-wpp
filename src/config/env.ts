@@ -66,6 +66,8 @@ const schema = z
     BUSINESS_DAYS: weekdays.default([1, 2, 3, 4, 5]),
     MEETING_MINUTES: z.coerce.number().int().min(5).default(45),
     MIN_NOTICE_HOURS: z.coerce.number().min(0).default(2),
+    // Prazo para o cliente cancelar ou remarcar sozinho. Depois dele, quem resolve é a equipe.
+    CHANGE_NOTICE_MINUTES: z.coerce.number().min(0).default(30),
     MAX_MEETINGS_PER_CLIENT: z.coerce.number().int().positive().default(2),
 
     // Vazios até a agenda ser conectada (npm run google:auth).
