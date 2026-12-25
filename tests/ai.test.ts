@@ -695,6 +695,17 @@ test("se o Gemini falhar, o cliente é avisado e o administrador recebe um alert
   assert.equal((await contact()).pausedUntil, null);
 });
 
+test("se a internet cair por um instante, tenta de novo antes de desistir", async () => {
+  bot.gemini.brain = () => say("Olá!");
+  bot.gemini.drops = 3;
+  assert.deepEqual(await send("oi"), ["Olá!"]);
+  assert.equal(alerts().length, 0);
+
+  bot.gemini.drops = 4;
+  assert.deepEqual(await send("oi"), [FAILURE_REPLY]);
+  assert.equal(bot.gemini.drops, 0);
+});
+
 test("se nem o alerta sair, o bot não diz que avisou a equipe, e tenta avisar na próxima", async () => {
   bot.gemini.brain = () => 400;
   bot.evolution.failures = 1;
