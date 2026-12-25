@@ -32,11 +32,18 @@ export function lastText(request: GeminiRequest): string {
 export class FakeGemini {
   readonly requests: GeminiRequest[] = [];
   brain: Brain = () => say("ok");
+  /** Quantas conexões seguidas ainda vão cair sem resposta. */
+  drops = 0;
   private server!: Server;
 
   async start(): Promise<string> {
     this.server = createServer(async (req, res) => {
       const body = await readJson(req);
+      if (this.drops > 0) {
+        this.drops--;
+        req.socket.destroy();
+        return;
+      }
       const request: GeminiRequest = {
         model: req.url!.match(/models\/([^:/]+):generateContent/)?.[1] ?? "",
         system: body.systemInstruction?.parts?.[0]?.text ?? "",

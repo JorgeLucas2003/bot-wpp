@@ -73,7 +73,7 @@ export async function createHarness(
   const db = createDb(url);
   const booking = new BookingService(db, new GoogleCalendarClient(env, await google.start()), env, log);
   const geminiUrl = await fakeGemini.start();
-  const gemini = ai === "none" ? null : new GeminiClient(env, ai === "fake" ? geminiUrl : undefined);
+  const gemini = ai === "none" ? null : ai === "fake" ? new GeminiClient(env, geminiUrl, [10, 10, 10]) : new GeminiClient(env);
   const start = () => createApp({ env, db, log, gemini, booking: calendar ? booking : null, businessInfo });
   const apps = [start()];
   const app = apps[0]!;

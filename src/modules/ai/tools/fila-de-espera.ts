@@ -35,7 +35,7 @@ export function entrarNaFila(waitlist: WaitlistService, offered: OfferedSlots, t
       if (result.ok) {
         return {
           na_fila: true,
-          detalhes: "Diga que ele está na fila e que você avisa por aqui se vagar, sem garantir que vai vagar. Se ele ainda não tem reunião, ofereça também deixar outro horário marcado.",
+          detalhes: "Diga que ele está na fila e que você avisa por aqui se vagar, sem garantir que vai vagar. Não ofereça outros horários de novo: ele já os viu e preferiu esperar.",
         };
       }
       if (result.reason !== "ha_horario_livre") return { erro: result.reason, detalhes: REFUSALS[result.reason] };
