@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { DateTime } from "luxon";
 import { lastResult, lastText, say, use, type GeminiRequest } from "../simulator/fake-gemini.js";
-import { loadBusinessInfo } from "../src/modules/ai/prompt.js";
+import { canMeetToday, loadBusinessInfo } from "../src/modules/ai/prompt.js";
 import { clean } from "../src/modules/ai/file-reader.js";
 import { FAILURE_REPLY, FAILURE_REPLY_AGAIN, FAILURE_REPLY_UNREPORTED } from "../src/modules/ai/agent.js";
 import { findFalseClaim, type Facts } from "../src/modules/ai/claims.js";
@@ -386,6 +386,14 @@ test("um sim a outra pergunta, do bot ou da equipe, não marca nada sozinho", as
   bot.gemini.brain = () => say("Certo!");
   assert.deepEqual(await send("sim"), ["Certo!"]);
   assert.equal(bot.google.active().length, 0);
+});
+
+test("a IA sabe quando não dá mais para marcar no mesmo dia", () => {
+  const can = (iso: string) => canMeetToday(DateTime.fromISO(iso, { zone: "America/Recife" }), bot.env);
+  assert.equal(can("2026-12-26T10:00"), false); // sábado
+  assert.equal(can("2026-12-28T08:00"), true);
+  assert.equal(can("2026-12-28T15:15"), true); // a última começa às 17:15
+  assert.equal(can("2026-12-28T15:16"), false);
 });
 
 test("o assunto não ganha o que o cliente não disse", async () => {
