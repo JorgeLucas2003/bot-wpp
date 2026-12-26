@@ -1,8 +1,9 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { DateTime } from "luxon";
 import type { Content, FunctionCall, Part } from "@google/genai";
 import type { Db } from "../../db/client.js";
 import type { Contact, Message } from "../../generated/prisma/client.js";
-import { addHours, HOUR_MS } from "../../lib/time.js";
+import { addHours, formatDateTime, HOUR_MS } from "../../lib/time.js";
 import type { Logger } from "../../lib/logger.js";
 import type { BookingRules, BookingService } from "../calendar/booking.service.js";
 import type { BuildReply, ReplyInput } from "../conversation/reply.js";
@@ -97,6 +98,20 @@ export class Agent {
     const contents = [...toContents(history), { role: "user", parts: [{ text: said }] }];
     const declarations = [...this.tools.values()].map((tool) => tool.declaration);
 
+    const sources = [
+      this.businessInfo,
+      `${this.hours.BUSINESS_START} ${this.hours.BUSINESS_END}`,
+      ...history.map((m) => m.content),
+      said,
+      ...upcoming.map((a) => formatDateTime(a.startsAt, this.hours.TIMEZONE)),
+    ];
+
+    const now = DateTime.now().setZone(this.hours.TIMEZONE);
+    const tomorrow = now.plus({ days: 1 });
+    const openTomorrow =
+      this.hours.BUSINESS_DAYS.includes(tomorrow.weekday) ||
+      upcoming.some((a) => DateTime.fromJSDate(a.startsAt, { zone: this.hours.TIMEZONE }).hasSame(tomorrow, "day"));
+
     let corrected = false;
     for (let step = 0; step < MAX_STEPS; step++) {
       const answer = await this.gemini.generate(system, contents, declarations);
@@ -111,6 +126,10 @@ export class Agent {
           teamNotified: turn.teamNotified,
           sawTaken: turn.sawTaken,
           canSchedule: this.booking !== null,
+          now,
+          sources,
+          openTomorrow,
+          meetings: upcoming.map((a) => formatDateTime(a.startsAt, this.hours.TIMEZONE)),
         });
         if (mistake) {
           this.log.warn({ corrected }, "a IA afirmou algo que não aconteceu");
@@ -130,7 +149,10 @@ export class Agent {
       for (const call of calls) {
         const response = await this.runTool(call, contact, turn);
         if (response instanceof DirectReply) direct = response;
-        else results.push({ functionResponse: { id: call.id, name: call.name, response } });
+        else {
+          results.push({ functionResponse: { id: call.id, name: call.name, response } });
+          sources.push(JSON.stringify(response));
+        }
       }
       if (direct) return direct.text;
       contents.push({ role: "user", parts: results });

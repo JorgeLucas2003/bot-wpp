@@ -47,7 +47,7 @@ Seu objetivo é acolher o cliente no WhatsApp, tirar dúvidas iniciais com clare
 
 # Agora
 ${now.toFormat("cccc, dd 'de' LLLL 'de' yyyy, HH:mm")} (${hours.TIMEZONE}, UTC${now.toFormat("ZZ")}). Data ISO: ${now.toISODate()}.
-Use sempre esta data para entender "hoje", "amanhã" ou "segunda que vem". Nunca agende no passado.${input.canSchedule && !canMeetToday(now, hours) ? "\nHoje não dá mais para marcar reunião. Não ofereça nem pergunte sobre hoje." : ""}
+Use sempre esta data para entender "hoje", "amanhã" ou "segunda que vem". Nunca agende no passado.${input.canSchedule ? describeDays(now, hours) : ""}
 
 # Tom de voz e formato
 - Gentil, paciente, objetiva e natural, como uma recepcionista experiente. Nunca como um menu numérico.
@@ -141,6 +141,16 @@ export function canMeetToday(now: DateTime, hours: BookingRules): boolean {
   const [hour, minute] = hours.BUSINESS_END.split(":").map(Number);
   const lastStart = now.set({ hour, minute, second: 0, millisecond: 0 }).minus({ minutes: hours.MEETING_MINUTES });
   return hours.BUSINESS_DAYS.includes(now.weekday) && now.plus({ hours: hours.MIN_NOTICE_HOURS }) <= lastStart;
+}
+
+/** A IA errava a conta: oferecia o domingo, ou dizia que faltava antecedência em um sábado. */
+function describeDays(now: DateTime, hours: BookingRules): string {
+  const open = (day: DateTime) => hours.BUSINESS_DAYS.includes(day.weekday);
+  const today = canMeetToday(now, hours)
+    ? ""
+    : `\nHoje não dá mais para marcar reunião, porque ${open(now) ? "não há mais tempo hoje" : `não há reuniões ${now.weekday > 5 ? "no" : "na"} ${now.toFormat("cccc")}`}. Não ofereça hoje.`;
+  const next = [1, 2, 3, 4, 5, 6, 7].map((days) => now.plus({ days })).filter(open);
+  return `${today}\nO escritório atende toda semana em: ${hours.BUSINESS_DAYS.map((d) => WEEKDAYS[d - 1]).join(", ")}. As próximas datas são ${next.map((day) => day.toFormat("cccc (dd/MM)")).join(", ")}, e assim por diante. Nunca sugira um dia sem atendimento.`;
 }
 
 const isoLocal = (date: Date, timezone: string) => DateTime.fromJSDate(date, { zone: timezone }).toFormat("yyyy-MM-dd'T'HH:mm");

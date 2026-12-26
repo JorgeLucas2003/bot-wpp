@@ -39,6 +39,7 @@ A IA conversa, mas as regras ficam no código. Mesmo que ela erre, o bot não de
 
 - marcar um horário que não foi consultado na agenda;
 - dizer que marcou, cancelou ou avisou a equipe sem ter feito isso;
+- citar um horário que não veio da agenda, ou errar o dia da semana de uma data;
 - marcar, remarcar ou cancelar antes de o cliente receber os dados e responder com um "sim" claro;
 - um cliente mexer na reunião de outro;
 - um cliente passar do limite de reuniões futuras, ou marcar em cima da hora;
