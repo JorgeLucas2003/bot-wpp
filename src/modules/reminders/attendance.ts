@@ -3,10 +3,12 @@ import type { Appointment, Contact } from "../../generated/prisma/client.js";
 import type { Logger } from "../../lib/logger.js";
 import { formatDateTime } from "../../lib/time.js";
 import type { AdminAlert } from "../ai/admin-alert.js";
-import { isClearYes } from "../ai/tools/confirmations.js";
+import { isClearYes, isPlainNo } from "../ai/tools/confirmations.js";
 import type { BookingService } from "../calendar/booking.service.js";
+import { isPaused } from "../conversation/pause.service.js";
 
-export const ATTENDANCE_QUESTION = "Você confirma a presença? Responda *sim* para confirmar.";
+export const ATTENDANCE_QUESTION = "Você confirma a presença? Responda *sim* ou *não*.";
+export const ABSENCE_REPLY = "Tudo bem! Você prefere *remarcar* ou *cancelar* a reunião?";
 
 /** A presença do cliente na reunião: o lembrete pergunta, e a resposta fica no banco e na agenda. */
 export class Attendance {
@@ -19,13 +21,19 @@ export class Attendance {
 
   /**
    * Um "sim" claro logo depois do lembrete é resolvido aqui, sem depender da IA nem de ela estar pausada.
+   * Um "não" recebe as duas opções, se o bot puder seguir com a conversa.
    * Devolve null quando a mensagem é outra coisa.
    */
   async answerReminder(contact: Contact, text: string, previous: string | null): Promise<string | null> {
-    if (!previous?.includes(ATTENDANCE_QUESTION) || !isClearYes(text, "presenca")) return null;
+    if (!previous?.includes(ATTENDANCE_QUESTION)) return null;
+    const no = isPlainNo(text);
+    if (!no && !isClearYes(text, "presenca")) return null;
     const starts = await this.booking.upcomingStarts(contact.id);
     const start = starts.find((s) => previous.includes(formatDateTime(s, this.config.TIMEZONE)));
-    return start ? this.confirm(contact, start) : null;
+    if (!start) return null;
+    // Fora do prazo, ou com a equipe na conversa, não adianta oferecer: quem responde é a IA ou uma pessoa.
+    if (no) return !isPaused(contact) && this.booking.canChange({ startsAt: start }) ? ABSENCE_REPLY : null;
+    return this.confirm(contact, start);
   }
 
   /**

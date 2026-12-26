@@ -44,6 +44,9 @@ model Contact {
   pausedUntil DateTime?
   pauseReason PauseReason?
 
+  // Quando pediu uma pessoa. Continua aqui se o cliente voltar para o bot: a equipe ainda precisa ver o pedido.
+  handoffAt DateTime?
+
   // Quando recebeu o aviso de privacidade; nulo se ainda não recebeu.
   privacyNoticeAt DateTime?
 

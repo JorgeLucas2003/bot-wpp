@@ -2,7 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Content, FunctionCall, Part } from "@google/genai";
 import type { Db } from "../../db/client.js";
 import type { Contact, Message } from "../../generated/prisma/client.js";
-import { HOUR_MS } from "../../lib/time.js";
+import { addHours, HOUR_MS } from "../../lib/time.js";
 import type { Logger } from "../../lib/logger.js";
 import type { BookingRules, BookingService } from "../calendar/booking.service.js";
 import type { BuildReply, ReplyInput } from "../conversation/reply.js";
@@ -10,14 +10,23 @@ import type { WaitlistService } from "../waitlist/waitlist.service.js";
 import type { AdminAlert } from "./admin-alert.js";
 import type { GeminiClient } from "./gemini.client.js";
 import { buildSystemPrompt } from "./prompt.js";
-import type { Confirmations } from "./tools/confirmations.js";
+import { findFalseClaim } from "./claims.js";
+import { toCall, type Confirmations } from "./tools/confirmations.js";
+import { CANCELLED_REPLY, RESCHEDULED_REPLY } from "./tools/mudar-reuniao.js";
 import { DirectReply, type Tool, type ToolResult, type Turn } from "./tools/tool.js";
 
 const MAX_STEPS = 8;
 const SYNC_WAIT_MS = 5_000;
+// Por quanto tempo a IA ainda pode dizer que a equipe já sabe de um pedido.
+const OPEN_REQUEST_HOURS = 24;
 
 export const FAILURE_REPLY =
-  "Desculpe, estou com um problema técnico agora. Já avisei a equipe, e alguém fala com você por aqui assim que possível.";
+  "Desculpe, tive um problema técnico e não consegui responder. Já avisei a equipe. Se preferir, tente de novo em alguns minutos.\n\n" +
+  "Se você pediu para marcar, remarcar ou cancelar, só vale depois que eu confirmar por aqui.";
+
+/** Quando o cliente escreve de novo e a falha continua. */
+export const FAILURE_REPLY_AGAIN =
+  "Ainda estou com o problema técnico. A equipe já foi avisada, e você também pode tentar de novo mais tarde.";
 
 /** Quando nem o aviso à equipe saiu: não promete que alguém vai responder. */
 export const FAILURE_REPLY_UNREPORTED =
@@ -48,7 +57,7 @@ export class Agent {
       return await this.converse(input);
     } catch (err) {
       this.log.error({ err }, "a IA falhou");
-      return (await this.reportFailure(input.contact, input.text)) ? FAILURE_REPLY : FAILURE_REPLY_UNREPORTED;
+      return this.reportFailure(input.contact, input.text);
     }
   };
 
@@ -56,30 +65,36 @@ export class Agent {
     // Alguém pode ter mudado ou apagado uma reunião direto na agenda. Se o Google demorar,
     // valem os dados que o bot já tem, para o cliente não ficar esperando.
     if (this.booking) await Promise.race([this.booking.syncUpcoming(contact.id), sleep(SYNC_WAIT_MS, null, { ref: false })]);
-    const system = buildSystemPrompt({
-      now: new Date(),
-      hours: this.hours,
-      businessInfo: this.businessInfo,
-      privacyNotice: this.privacyNotice,
-      contact,
-      upcoming: await this.db.appointment.findMany({
-        where: { contactId: contact.id, status: "CONFIRMED", startsAt: { gt: new Date() } },
-        orderBy: { startsAt: "asc" },
-      }),
-      pending: this.confirmations.pending(contact.id),
-      recentFile: recentFile(history, text),
-      waiting: (await this.waitlist?.active(contact.id)) ?? [],
-      freedSlot: (await this.waitlist?.recentOffer(contact.id)) ?? null,
-      canSchedule: this.tools.has("agendar_reuniao"),
-    });
-    const contents = [...toContents(history), { role: "user", parts: [{ text: unsigned(text) }] }];
     const turn: Turn = {
       text,
       delivered: history.filter((m) => m.role === "BOT" && m.createdAt < receivedAt).map((m) => m.content),
       said: [...history.filter((m) => m.role === "CLIENT").map((m) => m.content), text],
       mustSay: [],
       sawTaken: false,
+      teamNotified: contact.handoffAt !== null && contact.handoffAt > addHours(new Date(), -OPEN_REQUEST_HOURS),
     };
+    const refused = await this.carryOutConfirmed(contact, history, turn, receivedAt);
+    if (typeof refused === "string") return refused;
+
+    const upcoming = await this.db.appointment.findMany({
+      where: { contactId: contact.id, status: "CONFIRMED", startsAt: { gt: new Date() } },
+      orderBy: { startsAt: "asc" },
+    });
+    const system = buildSystemPrompt({
+      now: new Date(),
+      hours: this.hours,
+      businessInfo: this.businessInfo,
+      privacyNotice: this.privacyNotice,
+      contact,
+      upcoming,
+      pending: this.confirmations.pending(contact.id),
+      recentFile: recentFile(history, text),
+      waiting: (await this.waitlist?.active(contact.id)) ?? [],
+      freedSlot: (await this.waitlist?.recentOffer(contact.id)) ?? null,
+      canSchedule: this.tools.has("agendar_reuniao"),
+    });
+    const said = refused ? `${unsigned(text)}\n\n${NOT_DONE}\n${JSON.stringify(refused)}` : unsigned(text);
+    const contents = [...toContents(history), { role: "user", parts: [{ text: said }] }];
     const declarations = [...this.tools.values()].map((tool) => tool.declaration);
 
     let corrected = false;
@@ -89,11 +104,19 @@ export class Agent {
       if (calls.length === 0) {
         const reply = answer.parts!.filter((p) => p.text && !p.thought).map((p) => p.text).join("").trim();
         if (!reply) throw new Error("a IA devolveu uma resposta vazia");
-        if (this.booking && !turn.sawTaken && SOMEONE_TOOK_IT.test(reply)) {
-          this.log.warn({ corrected }, "a IA disse que o horário foi ocupado sem ter visto isso");
-          if (corrected) return MISTAKEN_REPLY;
+        const mistake = findFalseClaim(reply, {
+          booked: upcoming.length > 0 && this.confirmations.pending(contact.id)?.kind !== "agendar",
+          rescheduled: turn.delivered.some((t) => t.includes(RESCHEDULED_REPLY)),
+          cancelled: turn.delivered.some((t) => t.includes(CANCELLED_REPLY)),
+          teamNotified: turn.teamNotified,
+          sawTaken: turn.sawTaken,
+          canSchedule: this.booking !== null,
+        });
+        if (mistake) {
+          this.log.warn({ corrected }, "a IA afirmou algo que não aconteceu");
+          if (corrected) return mistake.safe;
           corrected = true;
-          contents.push(answer, { role: "user", parts: [{ text: CHECK_AGAIN }] });
+          contents.push(answer, { role: "user", parts: [{ text: mistake.again }] });
           continue;
         }
         const missing = turn.mustSay.filter((m) => !m.alreadyIn(reply)).map((m) => m.text);
@@ -115,6 +138,19 @@ export class Agent {
     throw new Error(`a IA não concluiu em ${MAX_STEPS} passos`);
   }
 
+  /**
+   * O cliente respondeu só "sim" à pergunta de confirmação: faz o que ele viu, com os dados guardados e
+   * sem depender da IA. Devolve o que dizer a ele, a recusa para a IA explicar, ou null se não era o caso.
+   */
+  private async carryOutConfirmed(contact: Contact, history: Message[], turn: Turn, receivedAt: Date): Promise<string | Record<string, unknown> | null> {
+    // Vale também o que uma pessoa da equipe escreveu: um "sim" a ela não é para o bot.
+    const last = history.filter((m) => m.role !== "CLIENT" && m.createdAt < receivedAt).at(-1);
+    const request = this.confirmations.confirmed(contact.id, turn.text, last?.role === "BOT" ? last.content : null);
+    if (!request) return null;
+    const result = await this.runTool(toCall(request, this.hours.TIMEZONE), contact, turn);
+    return result instanceof DirectReply ? result.text : result;
+  }
+
   private async runTool(call: FunctionCall, contact: Contact, turn: Turn): Promise<ToolResult> {
     try {
       const tool = this.tools.get(call.name ?? "");
@@ -123,6 +159,8 @@ export class Agent {
       const outcome =
         response instanceof DirectReply ? response.outcome : { erro: response.erro };
       if (outcome.erro === "horario_ocupado") turn.sawTaken = true;
+      // A confirmação de presença também chega à equipe, com o que o cliente escreveu.
+      if (!outcome.erro && (call.name === "chamar_humano" || call.name === "confirmar_presenca")) turn.teamNotified = true;
       this.log.info({ tool: call.name, ...outcome }, "ferramenta usada");
       // Tem dados do cliente: só aparece no simulador, com DETALHES=1.
       this.log.trace({ tool: call.name, args: call.args, response }, "detalhes da ferramenta");
@@ -136,27 +174,22 @@ export class Agent {
     }
   }
 
-  /** Devolve se a equipe foi avisada. No máximo um aviso por hora por cliente, para uma queda do Gemini não encher o WhatsApp do administrador. */
-  private async reportFailure(contact: Contact, text: string): Promise<boolean> {
-    if (Date.now() - (this.lastFailureAlert.get(contact.id) ?? 0) < HOUR_MS) return true;
+  /** Avisa a equipe e devolve o que dizer ao cliente. No máximo um aviso por hora por cliente, para uma queda do Gemini não encher o WhatsApp do administrador. */
+  private async reportFailure(contact: Contact, text: string): Promise<string> {
+    if (Date.now() - (this.lastFailureAlert.get(contact.id) ?? 0) < HOUR_MS) return FAILURE_REPLY_AGAIN;
     try {
       await this.alertAdmin("⚠️ *A IA falhou e o cliente ficou sem resposta*", contact, `Última mensagem: ${text}`);
       this.lastFailureAlert.set(contact.id, Date.now());
-      return true;
+      return FAILURE_REPLY;
     } catch (err) {
       this.log.error({ err }, "não consegui avisar o administrador");
-      return false;
+      return FAILURE_REPLY_UNREPORTED;
     }
   }
 }
 
-// O modelo já disse que "outra pessoa pegou" um horário livre, e insistiu quando o cliente duvidou.
-const SOMEONE_TOOK_IT =
-  /\boutr[ao] (?:pessoa|cliente)\b(?! d[ao] (?:equipe|escritório))|\b(?:acabou (?:de ser|sendo)|foi|já foi) (?:preenchid|ocupad|reservad|agendad|pego)/i;
-const CHECK_AGAIN =
-  "[Sistema] Você escreveu que o horário foi ocupado, mas a agenda não mostrou isso agora. Essa resposta não foi enviada. " +
-  "Chame consultar_agenda com horario_pedido e responda ao cliente só com o que ela devolver. Não mencione este aviso.";
-const MISTAKEN_REPLY = "Desculpe, me confundi com os horários. Pode me dizer de novo qual dia e horário você prefere?";
+const NOT_DONE =
+  "[Sistema] O cliente confirmou, mas a ação não foi concluída, e nada mudou na agenda. Explique isso a ele seguindo \"detalhes\", sem mencionar este aviso:";
 
 // "Como te disse antes, ..." soa como bronca, e o prompt sozinho não impede a IA de escrever.
 const SCOLDING =

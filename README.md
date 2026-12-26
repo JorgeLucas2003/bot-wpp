@@ -13,7 +13,7 @@ Em um escritório pequeno, responder mensagens e combinar horários toma tempo, 
 - **Tem fila de espera:** se o horário que o cliente queria está cheio, avisa quando vagar, um cliente por vez.
 - **Retoma o contato** 1 hora depois da reunião e oferece marcar a próxima, se ela ainda não existe.
 - **Sai de cena quando um humano assume:** se alguém responde pelo celular do escritório, o bot fica quieto naquela conversa por 2 horas.
-- **Chama uma pessoa da equipe** quando o cliente pede ou quando não sabe responder, e avisa se ele continuar escrevendo.
+- **Chama uma pessoa da equipe** quando o cliente pede ou quando não sabe responder, e avisa se ele continuar escrevendo. Enquanto ninguém responde, o cliente pode escrever "voltar" para seguir com o bot.
 - **Obedece à equipe pelo WhatsApp:** manda de manhã as reuniões do dia, quem confirmou e quem espera uma pessoa, e volta a atender um cliente com o comando "religar".
 - **Cuida dos dados:** avisa o cliente que é uma assistente virtual e o que guarda, e apaga sozinho o que passou do prazo.
 - **Acompanha a agenda:** se você mudar ou apagar uma reunião no Google Calendar, os lembretes e as respostas seguem a mudança.
@@ -38,6 +38,7 @@ flowchart LR
 A IA conversa, mas as regras ficam no código. Mesmo que ela erre, o bot não deixa:
 
 - marcar um horário que não foi consultado na agenda;
+- dizer que marcou, cancelou ou avisou a equipe sem ter feito isso;
 - marcar, remarcar ou cancelar antes de o cliente receber os dados e responder com um "sim" claro;
 - um cliente mexer na reunião de outro;
 - um cliente passar do limite de reuniões futuras, ou marcar em cima da hora;
@@ -221,7 +222,7 @@ Eventos de dia inteiro, como feriados, só bloqueiam a agenda se estiverem marca
 
 ## Se algo não funcionar
 
-- **"estou com um problema técnico agora":** a IA falhou. O motivo aparece no terminal: chave errada, limite do plano gratuito ou Gemini fora do ar.
+- **"tive um problema técnico":** a IA falhou. O motivo aparece no terminal: chave errada, limite do plano gratuito ou Gemini fora do ar.
 - **O bot não responde e o terminal não mostra nada:** troque `LOG_LEVEL` para `debug` e reinicie. Se nada aparecer quando chega mensagem, a Evolution não está alcançando o bot: confira o firewall e rode `npm run evolution:setup` de novo.
 - **"webhook ignorado: sem telefone (lid)":** o WhatsApp mandou um id anônimo no lugar do número, e o bot não teve como identificar o cliente.
 - **`Connection Closed` ao responder:** o WhatsApp foi desconectado. Leia o QR code de novo.

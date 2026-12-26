@@ -1,3 +1,4 @@
+import { DateTime } from "luxon";
 import { formatDateTime } from "../../../lib/time.js";
 import type { Turn } from "./tool.js";
 
@@ -23,11 +24,10 @@ export class Confirmations {
   check(contactId: string, request: Request, turn: Turn): string | null {
     const shown = this.pending(contactId) && this.byContact.get(contactId)!;
     if (shown && key(shown.request) === key(request)) {
-      // Mudar o que já está marcado exige um "sim" a esta pergunta, e não a outra que veio depois dela.
-      const answered = request.kind === "agendar" ? turn.delivered : turn.delivered.slice(-1);
-      if (!answered.some((text) => text.includes(shown.details))) return question(request, shown.details);
-      if (isClearYes(turn.text, request.kind)) return null;
-      return `Só para eu não errar:\n\n${shown.details}\n\n${RETRY[request.kind]}`;
+      // O "sim" precisa ser a esta pergunta, e não a outra que veio depois dela.
+      if (!turn.delivered.at(-1)?.includes(shown.details)) return question(request, shown.details);
+      if (isClearYes(this.withoutShownTime(turn.text, request), request.kind)) return null;
+      return `Só para eu não errar:\n\n${shown.details}\n\n${ASK[request.kind]}`;
     }
     const details = describe(request, this.timezone);
     this.byContact.set(contactId, { request, details, at: Date.now() });
@@ -40,6 +40,23 @@ export class Confirmations {
     return shown && Date.now() - shown.at < VALID_FOR_MS ? shown.request : null;
   }
 
+  /**
+   * O pedido que o cliente acabou de confirmar, sem dúvida nenhuma: a pergunta foi a última coisa que
+   * ele leu (`last`), e a resposta é só um "sim". Aí o código age sozinho. Se ele disse mais alguma coisa, quem lê é a IA.
+   */
+  confirmed(contactId: string, text: string, last: string | null): Request | null {
+    const request = this.pending(contactId);
+    if (!request || !last?.includes(this.byContact.get(contactId)!.details)) return null;
+    return isOnlyYes(this.withoutShownTime(text, request), request.kind) ? request : null;
+  }
+
+  /** "Sim, às 10h" repete o horário mostrado, e não é uma dúvida. */
+  private withoutShownTime(text: string, request: Request): string {
+    if (request.kind === "cancelar") return text;
+    const start = request.kind === "agendar" ? request.start : request.to;
+    return stripTime(text, DateTime.fromJSDate(start, { zone: this.timezone }));
+  }
+
   clear(contactId: string): void {
     this.byContact.delete(contactId);
   }
@@ -50,11 +67,10 @@ const INTRO = {
   remarcar: "Confira a mudança de horário:",
   cancelar: "Esta é a reunião que você quer cancelar:",
 };
-const ASK = { agendar: "Posso confirmar?", remarcar: "Posso remarcar?", cancelar: "Posso cancelar? Se preferir mudar para outro dia, é só me dizer." };
-const RETRY = {
-  agendar: `${ASK.agendar} Se for isso mesmo, responda *sim*.`,
-  remarcar: `${ASK.remarcar} Se for isso mesmo, responda *sim*.`,
-  cancelar: "Para cancelar, responda *sim*. Se preferir mudar para outro dia, é só me dizer.",
+const ASK = {
+  agendar: "Está tudo certo? Responda *sim* para marcar ou me diga o que corrigir.",
+  remarcar: "Responda *sim* para remarcar ou me diga outro horário.",
+  cancelar: "Responda *sim* para cancelar. Se preferir mudar para outro dia, é só me dizer.",
 };
 
 const question = ({ kind }: Request, details: string) => `${INTRO[kind]}\n\n${details}\n\n${ASK[kind]}`;
@@ -105,12 +121,67 @@ const FILE = /\[(imagem|documento)\b/i;
 /** Só vale o que é claramente um "sim": perguntar uma vez a mais incomoda menos que errar na agenda. */
 export function isClearYes(text: string, kind: Question = "agendar"): boolean {
   if (FILE.test(text)) return false;
-  const plain = text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+  const plain = simplify(text);
   const repeats = REPEATS[kind];
   const rest = repeats ? plain.replace(repeats, " ") : plain;
   if (DOUBT.test(rest) || OPPOSITE[kind].test(rest)) return false;
-  // "Cancela" ou "quero cancelar" já responde a "Posso cancelar?".
+  // "Cancela" ou "quero cancelar" já responde à pergunta do cancelamento.
   return YES.test(rest) || (rest !== plain && !/\p{L}/u.test(rest.replace(FILLERS, " ")));
+}
+
+// O que pode vir junto de um "sim" sem mudar nada.
+const COURTESY = /\b(obrigad[oa]|valeu|gentileza|esta|estao|ta|tudo|bem|bom|e|ser|assim|mesmo|entao|muito|com|para|pra|mim)\b/g;
+const EVERY_YES = new RegExp(YES.source, "gu");
+
+/** Um "sim" claro e nada além dele: "sim, meu nome é João Pedro" ainda precisa ser lido. */
+export function isOnlyYes(text: string, kind: Request["kind"]): boolean {
+  if (!isClearYes(text, kind)) return false;
+  const rest = simplify(text)
+    .replace(REPEATS[kind] ?? /$^/g, " ")
+    .replace(EVERY_YES, " ")
+    .replace(FILLERS, " ")
+    .replace(COURTESY, " ");
+  return !/[\p{L}\d]/u.test(rest);
+}
+
+const NO = /^(n|nn|nao|infelizmente nao|(infelizmente )?(eu )?nao (vou|irei|posso|consigo|da|vai dar|vou (poder|conseguir))( mais)?( ir| comparecer| participar)?)( obrigad[oa])?$/;
+
+/** Um "não" sozinho. "Não sei" e "não, espera" ficam para a IA. */
+export function isPlainNo(text: string): boolean {
+  return NO.test(simplify(text).replace(/[^a-z?]+/g, " ").trim());
+}
+
+/** Minúsculas e sem acentos. */
+function simplify(text: string): string {
+  return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+}
+
+/** Tira do texto a data e a hora iguais às de `at`. Qualquer outra fica, e continua valendo como dúvida. */
+function stripTime(text: string, at: DateTime): string {
+  const minutes = at.toFormat("mm");
+  const hour = `0?${at.hour}`;
+  const local = at.setLocale("pt-BR");
+  const [weekday, month] = [simplify(local.toFormat("cccc")).split("-")[0]!, simplify(local.toFormat("LLLL"))];
+  const withUnit = minutes === "00" ? `${hour}(?::00|h00|\\s*h(?:oras?|rs?)?)(?:min)?` : `${hour}(?::|h)${minutes}(?:min|h)?`;
+  // "Às 10" vale por 10:00; "10" sozinho pode ser qualquer coisa. "Às 10 e meia" e "10h da noite" são outro horário.
+  const time = minutes === "00" ? `(?:\\bas\\s+)?${withUnit}|\\bas\\s+${hour}` : `(?:\\bas\\s+)?${withUnit}`;
+  const end = "(?![\\w:/]|\\s*(?:e|h|horas?)\\b|\\s+da\\s+(?:tarde|noite|madrugada)\\b)";
+  const date = `(?:\\bdia\\s+)?0?${at.day}/0?${at.month}(?![\\w/])|\\bdia\\s+0?${at.day}(?:\\s+de\\s+${month})?(?![\\w/]|\\s+de\\b)`;
+  const day = `(?:\\bn?a\\s+)?\\b${weekday}(?:[- ]feira)?\\b`;
+  return simplify(text).replace(new RegExp(`(?<![\\w/:])(?:${time})${end}|(?<![\\w/:])(?:${date})|${day}`, "g"), " ");
+}
+
+/** A chamada que cumpre o pedido, com os dados que o cliente viu. */
+export function toCall(request: Request, timezone: string): { name: string; args: Record<string, string> } {
+  const at = (date: Date) => DateTime.fromJSDate(date, { zone: timezone }).toFormat("yyyy-MM-dd'T'HH:mm");
+  switch (request.kind) {
+    case "agendar":
+      return { name: "agendar_reuniao", args: { nome: request.name, email: request.email, data_hora_inicio: at(request.start), assunto: request.subject } };
+    case "remarcar":
+      return { name: "remarcar_reuniao", args: { reuniao: at(request.from), novo_horario: at(request.to) } };
+    case "cancelar":
+      return { name: "cancelar_reuniao", args: { reuniao: at(request.start) } };
+  }
 }
 
 /** Maiúsculas e espaços a mais não contam como mudança. */
