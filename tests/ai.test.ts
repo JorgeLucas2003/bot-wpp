@@ -368,12 +368,38 @@ test("um sim a outra pergunta, do bot ou da equipe, não marca nada sozinho", as
   assert.deepEqual(await send("sim"), ["Temos três serviços."]);
   assert.equal(bot.google.active().length, 0);
 
+  // Nem quando a IA faz a própria pergunta, sem os dados, e chama a ferramenta com o "sim".
+  await askToConfirm();
+  const { brain } = bot.gemini;
+  bot.gemini.brain = () => say("Custa R$ 100. Posso confirmar o agendamento?");
+  await send("quanto custa?");
+  bot.gemini.brain = brain;
+  assert.match((await send("sim"))[0]!, /^Confira os dados da reunião/);
+  assert.equal(bot.google.active().length, 0);
+  assert.match((await send("sim"))[0]!, /^Reunião marcada!/);
+  await bot.db.appointment.deleteMany();
+  bot.google.events.clear();
+
   await askToConfirm();
   await bot.post(upsert({ fromMe: true, text: "posso te ligar?" }));
   await bot.db.contact.updateMany({ data: { pausedUntil: null } });
   bot.gemini.brain = () => say("Certo!");
   assert.deepEqual(await send("sim"), ["Certo!"]);
   assert.equal(bot.google.active().length, 0);
+});
+
+test("o assunto não ganha o que o cliente não disse", async () => {
+  const subject = async (assunto: string, trecho_do_assunto: string) => {
+    let start = "";
+    bot.gemini.brain = (r) => {
+      if (lastResult(r)?.name === "consultar_agenda") start = pick(r);
+      return start ? use("agendar_reuniao", { ...booking(start), assunto, trecho_do_assunto }) : use("consultar_agenda", period());
+    };
+    const [question] = await send("quero uma reunião pra falar de alvará da loja");
+    return question!.match(/\*Assunto:\* (.*)/)![1];
+  };
+  assert.equal(await subject("Alvará e abertura de empresa", "alvará da loja"), "Alvará da loja");
+  assert.equal(await subject("Reunião sobre alvará", "alvará"), "Reunião sobre alvará");
 });
 
 const NOTHING: Facts = { booked: false, rescheduled: false, cancelled: false, teamNotified: false, sawTaken: false, canSchedule: true };

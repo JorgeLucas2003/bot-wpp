@@ -4,7 +4,7 @@ import { formatDateTime, parseLocal } from "../../../lib/time.js";
 import type { BookingRefusal, BookingService } from "../../calendar/booking.service.js";
 import type { Confirmations } from "./confirmations.js";
 import type { OfferedSlots } from "./offered-slots.js";
-import { subjectIsFromClient } from "./subject.js";
+import { clientSubject, subjectIsFromClient } from "./subject.js";
 import { defineTool, DirectReply, type Tool } from "./tool.js";
 
 export const REFUSALS: Partial<Record<BookingRefusal, string>> = {
@@ -53,7 +53,7 @@ export function agendarReuniao(
         };
       }
 
-      const request = { name: nome, email, subject: assunto, start };
+      const request = { name: nome, email, subject: clientSubject(assunto, trecho_do_assunto ?? "", turn), start };
       // Escrita pelo código, e não pela IA, para o cliente sempre ver exatamente o que será marcado.
       const question = confirmations.check(contact.id, { kind: "agendar", ...request }, turn);
       if (question) return new DirectReply(question);

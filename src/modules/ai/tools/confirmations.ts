@@ -24,9 +24,8 @@ export class Confirmations {
   check(contactId: string, request: Request, turn: Turn): string | null {
     const shown = this.pending(contactId) && this.byContact.get(contactId)!;
     if (shown && key(shown.request) === key(request)) {
-      // Mudar o que já está marcado exige um "sim" a esta pergunta, e não a outra que veio depois dela.
-      const answered = request.kind === "agendar" ? turn.delivered : turn.delivered.slice(-1);
-      if (!answered.some((text) => text.includes(shown.details))) return question(request, shown.details);
+      // O "sim" precisa ser a esta pergunta, e não a outra que veio depois dela.
+      if (!turn.delivered.at(-1)?.includes(shown.details)) return question(request, shown.details);
       if (isClearYes(this.withoutShownTime(turn.text, request), request.kind)) return null;
       return `Só para eu não errar:\n\n${shown.details}\n\n${ASK[request.kind]}`;
     }
