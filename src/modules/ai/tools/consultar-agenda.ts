@@ -103,7 +103,7 @@ export function consultarAgenda(booking: BookingService, waitlist: WaitlistServi
       offered.add(contact.id, [...slots.map((s) => s.start), ...alternatives]);
       if (!available) turn.sawTaken = true;
       // Só com as instruções, o modelo dizia que não dava e perguntava "que outro dia?", sem oferecer nada.
-      if (alternatives.length > 0) turn.mustSay.push(mustOffer(alternatives, asked, timezone));
+      if (alternatives.length > 0) turn.mustSay.push(mustOffer(alternatives, slots.map((s) => s.start), asked, timezone));
       if (canWait && !turn.delivered.slice(-4).some(offersToWait)) turn.mustSay.push(OFFER_WAIT);
       return {
         ...(tooLate && { aviso: TOO_LATE }),

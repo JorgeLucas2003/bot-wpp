@@ -106,6 +106,12 @@ export class Agent {
       ...upcoming.map((a) => formatDateTime(a.startsAt, this.hours.TIMEZONE)),
     ];
 
+    const now = DateTime.now().setZone(this.hours.TIMEZONE);
+    const tomorrow = now.plus({ days: 1 });
+    const openTomorrow =
+      this.hours.BUSINESS_DAYS.includes(tomorrow.weekday) ||
+      upcoming.some((a) => DateTime.fromJSDate(a.startsAt, { zone: this.hours.TIMEZONE }).hasSame(tomorrow, "day"));
+
     let corrected = false;
     for (let step = 0; step < MAX_STEPS; step++) {
       const answer = await this.gemini.generate(system, contents, declarations);
@@ -120,8 +126,10 @@ export class Agent {
           teamNotified: turn.teamNotified,
           sawTaken: turn.sawTaken,
           canSchedule: this.booking !== null,
-          now: DateTime.now().setZone(this.hours.TIMEZONE),
+          now,
           sources,
+          openTomorrow,
+          meetings: upcoming.map((a) => formatDateTime(a.startsAt, this.hours.TIMEZONE)),
         });
         if (mistake) {
           this.log.warn({ corrected }, "a IA afirmou algo que não aconteceu");

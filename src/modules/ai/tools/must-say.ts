@@ -10,12 +10,12 @@ export const OFFER_WAIT: MustSay = {
   alreadyIn: offersToWait,
 };
 
-/** Garante que o cliente receba ao menos uma destas opções, em vez de só um "não dá". */
-export function mustOffer(options: Date[], asked: DateTime | null, timezone: string): MustSay {
+/** Garante que o cliente receba ao menos um horário livre, em vez de só um "não dá". Qualquer um de `free` que a IA cite já serve. */
+export function mustOffer(options: Date[], free: Date[], asked: DateTime | null, timezone: string): MustSay {
   const list = options.map((start) => `• ${formatDateTime(start, timezone)}`).join("\n");
   return {
     text: `Tenho estes horários livres:\n${list}`,
-    alreadyIn: (reply) => options.some((start) => mentions(reply, DateTime.fromJSDate(start, { zone: timezone }), asked)),
+    alreadyIn: (reply) => [...options, ...free].some((start) => mentions(reply, DateTime.fromJSDate(start, { zone: timezone }), asked)),
   };
 }
 

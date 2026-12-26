@@ -16,6 +16,10 @@ export interface Facts {
   now: DateTime;
   /** Os textos de onde um horário pode ter vindo: a conversa, o que a agenda devolveu e os dados do escritório. */
   sources: string[];
+  /** Amanhã há atendimento, ou o cliente já tem reunião nesse dia. */
+  openTomorrow: boolean;
+  /** As próximas reuniões do cliente, já escritas para ele ler. */
+  meetings: string[];
 }
 
 interface Correction {
@@ -49,7 +53,7 @@ const TEAM_NOTIFIED = new RegExp(
 const NOT_A_CLAIM = /\?$|(?<!\p{L})(?:não|nao|nunca|se|caso|quando|assim que|depois que|antes)(?!\p{L})/iu;
 
 const claims = (reply: string, pattern: RegExp) =>
-  reply.split(/(?<=[.!?])\s+|\n+/).some((sentence) => pattern.test(sentence) && !NOT_A_CLAIM.test(sentence.trim()));
+  sentences(reply).some((sentence) => pattern.test(sentence) && !NOT_A_CLAIM.test(sentence.trim()));
 
 const MIXED_UP = "Desculpe, me confundi com os horários. Pode me dizer de novo qual dia e horário você prefere?";
 const NOT_SENT = "Essa resposta não foi enviada. Não mencione este aviso.";
@@ -87,6 +91,14 @@ function hasWrongDay(reply: string, now: DateTime): boolean {
   });
 }
 
+const sentences = (text: string) => text.split(/(?<=[.!?])\s+|\n+/);
+
+const offersTomorrow = (reply: string) =>
+  sentences(reply).some((s) => /(?<!\p{L})(?<!depois de )amanhã(?!\p{L})/iu.test(s) && !/(?<!\p{L})(?:não|nem|fechad[oa]|sem)(?!\p{L})/iu.test(s));
+
+const saysTwoMeetings = (reply: string) =>
+  sentences(reply).some((s) => /(?<!\p{L})(?:você (?:já )?tem|suas?)(?!\p{L})/iu.test(s) && /\bduas reuniões|\be outra\b[^.!?\n]*\d{1,2}[:h]\d{2}/iu.test(s));
+
 /** Procura na resposta algo que não aconteceu. Só o prompt não bastava: o modelo leve às vezes afirma o que ainda não fez. */
 export function findFalseClaim(reply: string, facts: Facts): Correction | null {
   if (facts.canSchedule && !facts.sawTaken && SOMEONE_TOOK_IT.test(reply)) {
@@ -97,12 +109,19 @@ export function findFalseClaim(reply: string, facts: Facts): Correction | null {
       safe: MIXED_UP,
     };
   }
-  if (facts.canSchedule && (hasUnknownTime(reply, facts.sources) || hasWrongDay(reply, facts.now))) {
+  if (facts.canSchedule && (hasUnknownTime(reply, facts.sources) || hasWrongDay(reply, facts.now) || (!facts.openTomorrow && offersTomorrow(reply)))) {
     return {
       again:
-        "[Sistema] Você escreveu um horário que a agenda não mostrou agora, ou um dia da semana que não bate com a data. " +
+        "[Sistema] Você escreveu um horário que a agenda não mostrou agora, um dia sem atendimento, ou um dia da semana que não bate com a data. " +
         `Chame consultar_agenda e ofereça só o que ela devolver. Confira "hoje" e "amanhã" pela data atual. ${NOT_SENT}`,
       safe: MIXED_UP,
+    };
+  }
+  if (facts.meetings.length < 2 && saysTwoMeetings(reply)) {
+    const only = facts.meetings[0];
+    return {
+      again: `[Sistema] Você escreveu que o cliente tem mais de uma reunião, mas ${only ? `só existe esta: ${only}` : "não há nenhuma"}. Responda de novo. ${NOT_SENT}`,
+      safe: only ? `Sua próxima reunião é *${only}*.` : "Não encontrei nenhuma reunião marcada para você. Quer marcar uma?",
     };
   }
   if (

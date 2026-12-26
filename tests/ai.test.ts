@@ -11,6 +11,7 @@ import { FAILURE_REPLY, FAILURE_REPLY_AGAIN, FAILURE_REPLY_UNREPORTED } from "..
 import { findFalseClaim, type Facts } from "../src/modules/ai/claims.js";
 import { BACK_REPLY, HANDOFF_ACK, STICKER_REPLY } from "../src/modules/conversation/conversation.service.js";
 import { Confirmations, isClearYes, isOnlyYes, isPlainNo } from "../src/modules/ai/tools/confirmations.js";
+import { mustOffer } from "../src/modules/ai/tools/must-say.js";
 import { parseEnv } from "../src/config/env.js";
 import { ADMIN, CLIENT, createHarness, upsert, type Harness } from "./helpers.js";
 
@@ -410,7 +411,7 @@ test("o assunto não ganha o que o cliente não disse", async () => {
   assert.equal(await subject("Reunião sobre alvará", "alvará"), "Reunião sobre alvará");
 });
 
-const NOTHING: Facts = { booked: false, rescheduled: false, cancelled: false, teamNotified: false, sawTaken: false, canSchedule: true, now: DateTime.fromISO("2026-12-26T10:00", { zone: "America/Recife" }), sources: [] };
+const NOTHING: Facts = { booked: false, rescheduled: false, cancelled: false, teamNotified: false, sawTaken: false, canSchedule: true, now: DateTime.fromISO("2026-12-26T10:00", { zone: "America/Recife" }), sources: [], openTomorrow: true, meetings: [] };
 
 test("reconhece o que a IA afirma sem ter feito", () => {
   for (const text of ["Prontinho, marquei para terça!", "Sua reunião de terça está marcada.", "Reunião marcada! ✅", "Remarquei para sexta.", "Sua reunião foi cancelada.", "Já avisei a equipe.", "Vou chamar alguém da equipe para te ajudar.", "Alguém da equipe vai entrar em contato."]) {
@@ -431,6 +432,28 @@ test("reconhece horário que não veio da agenda e dia da semana errado", () => 
   for (const text of ["Tenho às 10:30.", "Consigo às 11h.", "Posso marcar para amanhã, terça-feira (29/12), às 09:00.", "Na segunda, 29/12, às 09:00.", "Hoje, segunda, às 09:00."]) {
     assert.ok(findFalseClaim(text, facts), text);
   }
+});
+
+test("não oferece amanhã sem atendimento, nem conta uma reunião que não existe", () => {
+  const facts = { ...NOTHING, openTomorrow: false, sources: ["09:45"], booked: true, meetings: ["quarta-feira, 30/12, 09:45"] };
+  for (const text of ["Que tal amanhã ou outro dia da semana que vem?", "Você quer agendar para amanhã, que é domingo, ou segunda-feira?"]) {
+    assert.ok(findFalseClaim(text, facts), text);
+    assert.equal(findFalseClaim(text, { ...facts, openTomorrow: true }), null, text);
+  }
+  for (const text of ["Amanhã não temos reuniões.", "Depois de amanhã, segunda, está bom?", "Você pode ter até duas reuniões.", "Sua reunião é quarta-feira, 30/12, às 09:45."]) {
+    assert.equal(findFalseClaim(text, facts), null, text);
+  }
+  const twice = "Você tem uma reunião agendada para quarta-feira, 30/12, às 09:45, e outra no mesmo dia, às 09:45.";
+  assert.equal(findFalseClaim(twice, facts)!.safe, "Sua próxima reunião é *quarta-feira, 30/12, 09:45*.");
+  assert.equal(findFalseClaim(twice, { ...facts, meetings: ["a", "b"] }), null);
+});
+
+test("não repete as opções se a IA já ofereceu outros horários livres", () => {
+  const at = (time: string) => DateTime.fromISO(`2026-12-29T${time}`, { zone: "America/Recife" });
+  const { alreadyIn } = mustOffer([at("09:45").toJSDate(), at("10:30").toJSDate()], ["09:45", "10:30", "11:15"].map((t) => at(t).toJSDate()), at("10:00"), "America/Recife");
+  assert.ok(alreadyIn("Mais tarde tenho às 11:15."));
+  assert.ok(alreadyIn("Tenho às 9h45."));
+  assert.ok(!alreadyIn("Às 10:00 não consigo. Que outro horário serve?"));
 });
 
 test("a IA que inventa um horário consulta a agenda antes de o cliente ver", async () => {
