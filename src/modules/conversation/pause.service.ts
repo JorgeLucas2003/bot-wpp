@@ -9,7 +9,7 @@ export function isPaused(contact: Pick<Contact, "pausedUntil">, now = new Date()
 export async function pauseContact(db: Db, contactId: string, until: Date, reason: PauseReason): Promise<boolean> {
   const { count } = await db.contact.updateMany({
     where: { id: contactId, OR: [{ pausedUntil: null }, { pausedUntil: { lt: until } }] },
-    data: { pausedUntil: until, pauseReason: reason },
+    data: { pausedUntil: until, pauseReason: reason, ...(reason === "HANDOFF_REQUESTED" && { handoffAt: new Date() }) },
   });
   return count > 0;
 }

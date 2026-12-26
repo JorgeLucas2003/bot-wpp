@@ -20,6 +20,15 @@ const MAX_REPLY_DELAY_HOURS = 12;
 // Um álbum inteiro gastaria o limite de pedidos da IA, e o cliente ficaria sem resposta.
 const MAX_FILES_PER_MINUTE = 5;
 
+export const HANDOFF_ACK =
+  "Recebi sua mensagem e avisei a equipe. Alguém responde por aqui assim que puder.\n\n" +
+  "Se quiser continuar comigo enquanto isso, escreva *voltar*.";
+export const BACK_REPLY = "Pronto, estou de volta! Seu pedido continua com a equipe. Em que posso ajudar enquanto isso?";
+export const STICKER_REPLY = "Não consigo ver figurinhas. Pode me responder por escrito, por favor?";
+
+const BACK = /^["'*]*(?:quero )?voltar["'*.!\s]*$/i;
+const STICKER = "[figurinha]";
+
 /** Resposta pronta a uma pergunta que o próprio bot fez, ou null se a mensagem é outra coisa. */
 export type AnswerReminder = (contact: Contact, text: string, previous: string | null) => Promise<string | null>;
 
@@ -45,7 +54,7 @@ export class ConversationService {
   private readonly debouncer: Debouncer;
   private readonly sending = new Map<string, Promise<unknown>>();
   private readonly undelivered = new Map<string, Delivery>();
-  private readonly lastPauseAlert = new Map<string, number>();
+  private readonly lastPauseAlert = new Map<string, { at: number; handoff: number }>();
   private readonly reading = new Map<string, Promise<void>>();
 
   constructor(
@@ -178,7 +187,12 @@ export class ConversationService {
     const pendingIds = new Set(pending.map((m) => m.id));
     if (recent.length > 0 && this.config.AI_ENABLED) {
       // O lembrete sai também durante a pausa, então o "sim" a ele precisa valer.
-      const answer = await this.answerToReminder(contact, received, recent[0]!.createdAt);
+      const previous = await this.lastRead(contactId, recent[0]!.createdAt);
+      const answer =
+        (await this.answerToReminder(contact, received, previous)) ??
+        (await this.backToBot(contact, recent.at(-1)!.content)) ??
+        (previous && recent.every((m) => m.content === STICKER) ? answerToSticker(contact, previous) : null);
+      if (answer === "") return this.markHandled([...pendingIds]);
       if (answer) {
         await this.deliver(contactId, { text: answer, answers: [...pendingIds], startedAt, failures: 0, withNotice: false });
         return;
@@ -202,19 +216,39 @@ export class ConversationService {
     await this.markHandled(pending.map((m) => m.id));
   }
 
-  private async answerToReminder(contact: Contact, text: string, receivedAt: Date): Promise<string | null> {
-    if (!this.answerReminder) return null;
-    // A última coisa que o cliente leu. Se foi de uma pessoa da equipe, o "sim" é para ela.
-    const previous = await this.db.message.findFirst({
-      where: { contactId: contact.id, role: { not: "CLIENT" }, createdAt: { lt: receivedAt } },
+  /** A última coisa que o cliente leu antes de escrever, do bot ou de uma pessoa da equipe. */
+  private lastRead(contactId: string, receivedAt: Date): Promise<Message | null> {
+    return this.db.message.findFirst({
+      where: { contactId, role: { not: "CLIENT" }, createdAt: { lt: receivedAt } },
       orderBy: [{ sentAt: "desc" }, { createdAt: "desc" }],
     });
+  }
+
+  private async answerToReminder(contact: Contact, text: string, previous: Message | null): Promise<string | null> {
+    if (!this.answerReminder) return null;
+    // Se a última mensagem foi de uma pessoa da equipe, o "sim" é para ela.
     try {
       return await this.answerReminder(contact, text, previous?.role === "BOT" ? previous.content : null);
     } catch (err) {
       this.log.error({ err }, "não consegui registrar a presença");
       return null;
     }
+  }
+
+  /** O cliente pediu uma pessoa, ninguém respondeu ainda, e ele escreveu "voltar". O pedido continua na lista da equipe. */
+  private async backToBot(contact: Contact, text: string): Promise<string | null> {
+    if (!this.ai || !BACK.test(text) || !(await this.isWaitingTeam(contact))) return null;
+    await this.db.contact.update({ where: { id: contact.id }, data: { pausedUntil: null, pauseReason: null } });
+    await this.ai
+      .alertAdmin("↩️ *O cliente voltou a falar com o bot*", contact, "O pedido dele continua na lista de quem espera a equipe.")
+      .catch((err) => this.log.error({ err }, "não consegui avisar o administrador"));
+    return BACK_REPLY;
+  }
+
+  /** Está na pausa de um pedido à equipe que ninguém respondeu. */
+  private async isWaitingTeam(contact: Contact): Promise<boolean> {
+    if (contact.pauseReason !== "HANDOFF_REQUESTED" || !contact.handoffAt || !isPaused(contact)) return false;
+    return !(await this.humanRepliedSince(contact.id, contact.handoffAt));
   }
 
   /**
@@ -264,16 +298,30 @@ export class ConversationService {
   /** O bot passou a conversa para a equipe e está quieto: alguém precisa saber que o cliente continua escrevendo. */
   private async alertWhilePaused(contact: Contact, messages: Message[]): Promise<void> {
     if (!this.ai || !this.config.AI_ENABLED || contact.pauseReason !== "HANDOFF_REQUESTED" || !isPaused(contact)) return;
-    if (Date.now() - (this.lastPauseAlert.get(contact.id) ?? 0) < PAUSE_ALERT_INTERVAL_MS) return;
+    // O intervalo é por pedido: um pedido novo não herda o silêncio do anterior.
+    const handoff = contact.handoffAt?.getTime() ?? 0;
+    const last = this.lastPauseAlert.get(contact.id);
+    if (last?.handoff === handoff && Date.now() - last.at < PAUSE_ALERT_INTERVAL_MS) return;
     // Se um atendente está conversando com o cliente, ele já está vendo as mensagens.
     if (await this.humanRepliedSince(contact.id, addHours(new Date(), -this.config.HUMAN_REPLY_PAUSE_HOURS))) return;
     const text = messages.map((m) => m.content).join("\n");
     try {
       await this.ai.alertAdmin("💬 *O cliente escreveu e está esperando a equipe*", contact, text);
-      this.lastPauseAlert.set(contact.id, Date.now());
+      this.lastPauseAlert.set(contact.id, { at: Date.now(), handoff });
     } catch (err) {
       this.log.error({ err }, "não consegui avisar o administrador");
+      return; // sem o aviso, não dá para dizer que a equipe sabe
     }
+    await this.acknowledge(contact).catch((err) => this.log.error({ err }, "não consegui avisar o cliente que a equipe foi avisada"));
+  }
+
+  /** Uma vez por pedido, diz ao cliente que a mensagem chegou e como voltar ao bot. */
+  private async acknowledge(contact: Contact): Promise<void> {
+    if (!(await this.isWaitingTeam(contact))) return;
+    const already = await this.db.message.count({
+      where: { contactId: contact.id, role: "BOT", content: HANDOFF_ACK, createdAt: { gte: contact.handoffAt! } },
+    });
+    if (already === 0) await this.send(contact.id, HANDOFF_ACK);
   }
 
   private async humanRepliedSince(contactId: string, since: Date): Promise<boolean> {
@@ -316,4 +364,10 @@ export class ConversationService {
       throw error;
     }
   }
+}
+
+/** Uma figurinha solta não pede resposta (""), a não ser que o bot tenha feito uma pergunta. */
+function answerToSticker(contact: Contact, previous: Message): string {
+  const asked = previous.role === "BOT" && /\?|\bresponda\b/i.test(previous.content);
+  return asked && !isPaused(contact) ? STICKER_REPLY : "";
 }

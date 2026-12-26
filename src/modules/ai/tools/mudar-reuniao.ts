@@ -7,6 +7,8 @@ import type { Confirmations } from "./confirmations.js";
 import type { OfferedSlots } from "./offered-slots.js";
 import { defineTool, DirectReply, type Tool } from "./tool.js";
 
+export const RESCHEDULED_REPLY = "Reunião remarcada!";
+export const CANCELLED_REPLY = "Reunião cancelada.";
 export const INVALID_DATE = { erro: "data_invalida", detalhes: "Use AAAA-MM-DDTHH:MM." };
 const CHANGE_REFUSALS: Record<ChangeRefusal, string> = {
   reuniao_nao_encontrada:
@@ -68,8 +70,8 @@ export function remarcarReuniao(
       const [before, now] = [formatDateTime(from, timezone), formatDateTime(to, timezone)];
       await notifyTeam("🔁 *Reunião remarcada pelo cliente*", contact, `Assunto: ${subject}\nDe: ${before}\nPara: ${now}`);
       return new DirectReply(
-        `Reunião remarcada! ✅\n\n*Novo horário:* ${now}\n` +
-          `*Link do Google Meet:* ${meetUrl ?? "vai no convite por e-mail"}\n\nO convite atualizado foi enviado para ${attendeeEmail}. Até lá!`,
+        `${RESCHEDULED_REPLY} ✅\n\n*Novo horário:* ${now}\n` +
+          `*Link do Google Meet:* ${meetUrl ?? "vai no convite por e-mail"}\n\nO convite atualizado foi enviado para ${attendeeEmail}. ${booking.howToChange}\n\nAté lá!`,
         { remarcado: true },
       );
     },
@@ -105,7 +107,7 @@ export function cancelarReuniao(
       const when = formatDateTime(start, timezone);
       await notifyTeam("❌ *Reunião cancelada pelo cliente*", contact, `Assunto: ${subject}\nEra: ${when}`);
       return new DirectReply(
-        `Reunião cancelada.\n\n*Era:* ${when}\n*Assunto:* ${subject}\n\nSe quiser marcar outro dia, é só me dizer por aqui.`,
+        `${CANCELLED_REPLY}\n\n*Era:* ${when}\n*Assunto:* ${subject}\n\nSe quiser marcar outro dia, é só me dizer por aqui.`,
         { cancelado: true },
       );
     },

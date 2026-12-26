@@ -69,7 +69,7 @@ export function agendarReuniao(
       // Também escrito aqui, para o link nunca faltar nem sair errado.
       return new DirectReply(
         `Reunião marcada! ✅\n\n*Quando:* ${formatDateTime(startsAt, timezone)}\n` +
-          `*Link do Google Meet:* ${meetUrl ?? "vai no convite por e-mail"}\n\nO convite foi enviado para ${email}. Até lá!`,
+          `*Link do Google Meet:* ${meetUrl ?? "vai no convite por e-mail"}\n\nO convite foi enviado para ${email}. ${booking.howToChange}\n\nAté lá!`,
         { agendado: true },
       );
     },

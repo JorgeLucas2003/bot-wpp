@@ -165,7 +165,7 @@ test("pela conversa: a IA vê que está cheio, põe na fila, e depois do aviso m
   bot.gemini.requests.length = 0;
   const args = { nome: "Maria Silva", email: "maria@example.com", data_hora_inicio: local(slot), assunto: "Consulta", trecho_do_assunto: "imposto" };
   bot.gemini.brain = (r) => (lastResult(r)?.name === "consultar_agenda" ? use("agendar_reuniao", args) : consult());
-  assert.match((await send("quero!"))[0]!, /Posso confirmar\?$/);
+  assert.match((await send("quero!"))[0]!, /me diga o que corrigir\.$/);
   assert.ok(bot.gemini.requests[0]!.system.includes(`O sistema avisou que vagou`));
   bot.gemini.brain = () => use("agendar_reuniao", args);
   assert.match((await send("sim"))[0]!, /^Reunião marcada!/);
@@ -180,13 +180,13 @@ test("um sim ao aviso da fila não confirma uma pergunta antiga", async () => {
   const day = local(slot).slice(0, 10);
   const old = { nome: "Maria Silva", email: "maria@example.com", data_hora_inicio: local(starts[1]!), assunto: "Consulta", trecho_do_assunto: "imposto" };
   bot.gemini.brain = (r) => (lastResult(r) ? use("agendar_reuniao", old) : use("consultar_agenda", { data_inicio: day, data_fim: day }));
-  assert.match((await send("quero marcar, é sobre imposto"))[0]!, /Posso confirmar\?$/);
+  assert.match((await send("quero marcar, é sobre imposto"))[0]!, /me diga o que corrigir\.$/);
   const { id } = await bot.db.contact.findUniqueOrThrow({ where: { phone: CLIENT } });
   await bot.waitlist!.join(id, slot, slot);
   await bot.booking.cancel(owner, slot);
   assert.equal(await run(), 1);
   await settle();
   bot.gemini.brain = () => use("agendar_reuniao", old);
-  assert.match((await send("sim"))[0]!, /Posso confirmar\?$/);
+  assert.match((await send("sim"))[0]!, /me diga o que corrigir\.$/);
   assert.equal(await bot.db.appointment.count({ where: { contactId: id } }), 0);
 });

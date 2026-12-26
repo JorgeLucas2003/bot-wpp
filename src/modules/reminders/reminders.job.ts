@@ -1,3 +1,4 @@
+import { DateTime } from "luxon";
 import { schedule } from "node-cron";
 import type { Env } from "../../config/env.js";
 import type { Db } from "../../db/client.js";
@@ -79,7 +80,7 @@ export class RemindersJob {
     if (count === 0) return false;
 
     try {
-      await this.send(appointment.contactId, reminderText(appointment, this.config.TIMEZONE));
+      await this.send(appointment.contactId, reminderText(appointment, this.config.TIMEZONE, now));
       return true;
     } catch (error) {
       // Se só a resposta demorou, a mensagem pode ter saído: não tenta de novo.
@@ -108,10 +109,13 @@ function dueReminder(
   return due(24) && !a.reminder24hSentAt ? "reminder24hSentAt" : null;
 }
 
-function reminderText(appointment: Appointment, timezone: string): string {
+function reminderText(appointment: Appointment, timezone: string, now: Date): string {
+  const day = (date: Date) => DateTime.fromJSDate(date, { zone: timezone }).startOf("day");
+  const when = day(appointment.startsAt).equals(day(now)) ? "hoje" : "amanhã"; // o lembrete sai no máximo 24 h antes
   const firstName = appointment.attendeeName.split(" ")[0];
   return [
-    `Olá, ${firstName}! Passando para lembrar da sua reunião:`,
+    `Olá, ${firstName}! Passando para lembrar: sua reunião é *${when}*.`,
+    // A data completa fica: é por ela que o "sim" encontra a reunião.
     `📅 *${formatDateTime(appointment.startsAt, timezone)}*`,
     `Assunto: ${appointment.subject}`,
     ...(appointment.meetUrl ? [`Link: ${appointment.meetUrl}`] : []),

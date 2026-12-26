@@ -21,7 +21,7 @@ const HELP = `🤖 *O que você pode escrever aqui*
 *religar Maria* ou *religar 7777*: o bot volta a atender o cliente, pelo nome ou pelo fim do telefone
 *religar*, respondendo a um aviso do bot: vale para o cliente do aviso`;
 
-type TeamConfig = Pick<Env, "ADMIN_WHATSAPP" | "BUSINESS_DAYS" | "HANDOFF_PAUSE_HOURS" | "TEAM_SUMMARY_TIME" | "TIMEZONE">;
+type TeamConfig = Pick<Env, "ADMIN_WHATSAPP" | "BUSINESS_DAYS" | "TEAM_SUMMARY_TIME" | "TIMEZONE">;
 
 /** O que a equipe faz pelo WhatsApp do administrador: comandos e o resumo da manhã. */
 export class TeamService {
@@ -105,15 +105,15 @@ export class TeamService {
     return [`*Esperando a equipe: ${waiting.length}*`, ...lines].join("\n");
   }
 
-  /** Quem pediu uma pessoa e ainda não teve resposta pelo WhatsApp, mesmo que a pausa do bot já tenha acabado. */
+  /** Quem pediu uma pessoa e ainda não teve resposta pelo WhatsApp, mesmo que a pausa já tenha acabado ou o cliente tenha voltado para o bot. */
   private async waiting(now: Date): Promise<{ contact: Contact; since: Date }[]> {
     const handoffs = await this.db.contact.findMany({
-      where: { pauseReason: "HANDOFF_REQUESTED", pausedUntil: { gt: addHours(now, -WAITING_DAYS * 24) } },
-      orderBy: { pausedUntil: "asc" },
+      where: { handoffAt: { gt: addHours(now, -WAITING_DAYS * 24) } },
+      orderBy: { handoffAt: "asc" },
     });
     const waiting = [];
     for (const contact of handoffs) {
-      const since = addHours(contact.pausedUntil!, -this.config.HANDOFF_PAUSE_HOURS);
+      const since = contact.handoffAt!;
       const answered = await this.db.message.count({ where: { contactId: contact.id, role: "HUMAN", sentAt: { gte: since } } });
       if (answered === 0) waiting.push({ contact, since });
     }
@@ -136,7 +136,7 @@ export class TeamService {
       return [`Qual cliente? Escreva, por exemplo, *religar ${found[0]!.phone.slice(-4)}*.`, ...lines].join("\n");
     }
     const contact = found[0]!;
-    await this.db.contact.update({ where: { id: contact.id }, data: { pausedUntil: null, pauseReason: null } });
+    await this.db.contact.update({ where: { id: contact.id }, data: { pausedUntil: null, pauseReason: null, handoffAt: null } });
     this.log.info({ phone: maskPhone(contact.phone) }, "bot religado pela equipe");
     return `✅ Pronto! O bot volta a responder ${who(contact)} na próxima mensagem do cliente.`;
   }

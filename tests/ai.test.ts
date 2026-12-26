@@ -7,8 +7,10 @@ import { DateTime } from "luxon";
 import { lastResult, lastText, say, use, type GeminiRequest } from "../simulator/fake-gemini.js";
 import { loadBusinessInfo } from "../src/modules/ai/prompt.js";
 import { clean } from "../src/modules/ai/file-reader.js";
-import { FAILURE_REPLY, FAILURE_REPLY_UNREPORTED } from "../src/modules/ai/agent.js";
-import { isClearYes } from "../src/modules/ai/tools/confirmations.js";
+import { FAILURE_REPLY, FAILURE_REPLY_AGAIN, FAILURE_REPLY_UNREPORTED } from "../src/modules/ai/agent.js";
+import { findFalseClaim, type Facts } from "../src/modules/ai/claims.js";
+import { BACK_REPLY, HANDOFF_ACK, STICKER_REPLY } from "../src/modules/conversation/conversation.service.js";
+import { Confirmations, isClearYes, isOnlyYes, isPlainNo } from "../src/modules/ai/tools/confirmations.js";
 import { parseEnv } from "../src/config/env.js";
 import { ADMIN, CLIENT, createHarness, upsert, type Harness } from "./helpers.js";
 
@@ -72,10 +74,10 @@ test("consulta, combina com o cliente e agenda", async () => {
   };
   await send("quero marcar uma reunião sobre imposto");
   const [question] = await send("Maria Silva, maria@example.com");
-  assert.match(question!, /Quando:\*.*\n\*Nome:\* Maria Silva\n\*E-mail:\* maria@example\.com\n\*Assunto:\* Consulta\n\nPosso confirmar\?$/);
+  assert.match(question!, /Quando:\*.*\n\*Nome:\* Maria Silva\n\*E-mail:\* maria@example\.com\n\*Assunto:\* Consulta\n\nEstá tudo certo\? Responda \*sim\* para marcar ou me diga o que corrigir\.$/);
   assert.equal(await bot.db.appointment.count(), 0);
   const [confirmation] = await send("sim");
-  assert.match(confirmation!, /^Reunião marcada![^]*Meet:\* https:\/\/meet\.google\.com[^]*maria@example\.com/);
+  assert.match(confirmation!, /^Reunião marcada![^]*Meet:\* https:\/\/meet\.google\.com[^]*maria@example\.com\. Se precisar remarcar ou cancelar, é só escrever aqui até 30 minutos antes\.\n\nAté lá!$/);
 
   const [appointment] = await bot.db.appointment.findMany({ include: { contact: true } });
   assert.equal(appointment!.contact.phone, CLIENT);
@@ -140,19 +142,19 @@ test("a IA não consegue marcar sem o cliente confirmar, nem insistindo no mesmo
     return [...use("agendar_reuniao", call), ...use("agendar_reuniao", call)];
   };
   const [first] = await send("marca o último horário, é sobre imposto, Maria Silva, maria@example.com");
-  assert.match(first!, /maria@example\.com[^]*Posso confirmar\?$/);
+  assert.match(first!, /maria@example\.com[^]*me diga o que corrigir\.$/);
   assert.equal(bot.google.active().length, 0);
 
   // Se um dado muda, o cliente confere de novo, já com o dado novo.
   email = "outra@example.com";
   const [second] = await send("na verdade meu e-mail é outra@example.com");
-  assert.match(second!, /outra@example\.com[^]*Posso confirmar\?$/);
+  assert.match(second!, /outra@example\.com[^]*me diga o que corrigir\.$/);
   assert.equal(bot.google.active().length, 0);
 
   // A IA recebe os dados pendentes, e maiúsculas a mais não contam como mudança.
   email = "Outra@example.com";
   bot.gemini.requests.length = 0;
-  await send("isso, pode marcar");
+  await send("isso, pode marcar para a Maria"); // mais que um "sim": quem lê é a IA
   assert.ok(bot.gemini.requests[0]!.system.includes(`"email":"outra@example.com","data_hora_inicio":"${start}"`));
   assert.equal(bot.google.active().length, 1);
   assert.equal((await bot.db.appointment.findFirstOrThrow()).startsAt.getTime(), DateTime.fromISO(start, { zone: "America/Recife" }).toMillis());
@@ -186,16 +188,16 @@ test("horário tomado entre a consulta e a confirmação é recusado", async () 
   let start = "";
   bot.gemini.brain = (r) => {
     const result = lastResult(r);
-    if (!result) return start ? use("agendar_reuniao", booking(start)) : use("consultar_agenda", period());
-    if (result.name === "consultar_agenda") return use("agendar_reuniao", booking((start = pick(r))));
-    refusal = result.response;
-    return say("ok");
+    if (result) return use("agendar_reuniao", booking((start = pick(r))));
+    if (!start) return use("consultar_agenda", period());
+    refusal = lastText(r);
+    return say("Poxa, esse horário não está mais disponível.");
   };
   await send("quero marcar, é sobre imposto");
   const at = DateTime.fromISO(start, { zone: "America/Recife" });
   bot.google.addEvent("Outro", at.toJSDate(), at.plus({ minutes: 45 }).toJSDate());
   await send("sim");
-  assert.equal(refusal.erro, "horario_ocupado");
+  assert.match(refusal, /^sim\n\n\[Sistema\][^]*"erro":"horario_ocupado"/);
   assert.equal(await bot.db.appointment.count(), 0);
 });
 
@@ -221,13 +223,14 @@ test("chamar_humano avisa o administrador, despede-se do cliente e pausa por 24 
   const { pausedUntil, pauseReason } = await contact();
   assert.equal(pauseReason, "HANDOFF_REQUESTED");
   assert.ok(Math.abs(pausedUntil!.getTime() - Date.now() - 24 * 3_600_000) < 5000);
-  assert.deepEqual(await send("alô?"), []);
+  assert.deepEqual(await send("alô?"), [HANDOFF_ACK]);
+  assert.deepEqual(await send("oi?"), []);
 });
 
 test("durante a pausa, o administrador sabe que o cliente continua escrevendo, sem um aviso por mensagem", async () => {
   bot.gemini.brain = (r) => (lastResult(r) ? say("Já chamei.") : use("chamar_humano", { resumo_conversa: "x" }));
   await send("quero uma pessoa");
-  assert.deepEqual(await send("preciso remarcar"), []);
+  await send("preciso remarcar");
   await send("alô?");
   assert.equal(alerts().length, 2);
   assert.match(alerts()[1]!, /esperando a equipe[^]*preciso remarcar$/);
@@ -256,7 +259,7 @@ test("mesmo que a IA insista, só um sim claro do cliente marca a reunião", asy
   await askToConfirm();
   for (const doubt of ["não, espera", "quanto custa?", "sim, mas pode ser outro dia"]) {
     const [again] = await send(doubt);
-    assert.match(again!, /maria@example\.com[^]*responda \*sim\*/);
+    assert.match(again!, /maria@example\.com[^]*Responda \*sim\*/);
     assert.equal(bot.google.active().length, 0);
   }
   const [done] = await send("sim");
@@ -284,6 +287,35 @@ test("reconhece um sim claro", () => {
   }
 });
 
+test("só um sim sozinho dispensa a IA", () => {
+  for (const yes of ["Sim", "sim, pode marcar!", "Isso, tá certo", "👍", "tudo certo, obrigada", "pode ser", "ok 👍"]) assert.ok(isOnlyYes(yes, "agendar"), yes);
+  for (const more of ["sim, meu nome é João Pedro", "sim, terça", "sim, e o endereço?", "sim, de manhã", "não", "oi"]) assert.ok(!isOnlyYes(more, "agendar"), more);
+  assert.ok(isOnlyYes("pode cancelar", "cancelar"));
+  assert.ok(!isOnlyYes("pode ser", "cancelar"));
+});
+
+test("reconhece um não sozinho", () => {
+  for (const no of ["não", "Nao!", "n", "não vou", "Infelizmente não vou poder ir", "não consigo ir", "não, obrigada"]) assert.ok(isPlainNo(no), no);
+  for (const other of ["não sei", "não, espera", "não?", "sim", "não vou me atrasar", "não esqueci, vou sim", ""]) assert.ok(!isPlainNo(other), other);
+});
+
+test("repetir a data e a hora mostradas não é dúvida, mas outra hora ou outro dia é", () => {
+  const confirms = (time: string, text: string) => {
+    const confirmations = new Confirmations("America/Recife");
+    const request = { kind: "agendar" as const, name: "Ana", email: "a@b.com", subject: "x", start: DateTime.fromISO(`2026-12-23T${time}`, { zone: "America/Recife" }).toJSDate() };
+    const question = confirmations.check("c", request, { delivered: [], text: "" } as any)!;
+    return confirmations.confirmed("c", text, question) !== null;
+  };
+  for (const text of ["sim, às 10h", "sim, 10:00", "sim, às 10", "sim, 10 horas", "sim, dia 23 às 10h", "sim, 23/12 às 10h00", "sim, quarta às 10h", "sim, na quarta-feira, dia 23 de dezembro"]) {
+    assert.ok(confirms("10:00", text), text);
+  }
+  for (const text of ["sim, às 11h", "sim, 10h30", "sim, 10:30", "sim, às 10 e meia", "sim, 10h da noite", "sim, 10", "sim, dia 10", "sim, quinta às 10h", "sim, dia 24", "sim, 10/12", "sim, dia 23 de janeiro", "sim, 110h", "sim, às 10 ou 11"]) {
+    assert.ok(!confirms("10:00", text), text);
+  }
+  for (const text of ["sim, às 10h30", "sim, 10:30"]) assert.ok(confirms("10:30", text), text);
+  for (const text of ["sim, às 10h", "sim, às 10"]) assert.ok(!confirms("10:30", text), text);
+});
+
 const local = (date: Date) => DateTime.fromJSDate(date, { zone: "America/Recife" }).toFormat("yyyy-MM-dd'T'HH:mm");
 
 /** Marca uma reunião e devolve o que ficou no banco. */
@@ -302,13 +334,13 @@ test("remarca só depois do sim, no mesmo evento, e avisa a equipe", async () =>
     return novo_horario ? use("remarcar_reuniao", { reuniao, novo_horario }) : use("consultar_agenda", period());
   };
   const [question] = await send("preciso mudar minha reunião para o último horário");
-  assert.match(question!, /^Confira a mudança de horário:\n\n\*Assunto:\* Consulta\n\*De:\* .*\n\*Para:\* .*\n\nPosso remarcar\?$/);
-  assert.match((await send("quanto custa?"))[0]!, /responda \*sim\*/);
+  assert.match(question!, /^Confira a mudança de horário:\n\n\*Assunto:\* Consulta\n\*De:\* .*\n\*Para:\* .*\n\nResponda \*sim\* para remarcar ou me diga outro horário\.$/);
+  assert.match((await send("quanto custa?"))[0]!, /^Só para eu não errar[^]*Responda \*sim\*/);
   assert.equal((await bot.db.appointment.findFirstOrThrow()).startsAt.getTime(), meeting.startsAt.getTime());
   assert.equal(alerts().length, 0);
-  bot.gemini.requests.length = 0;
+  assert.match((await send("como funciona?"))[0]!, /^Só para eu não errar/);
   const [done] = await send("sim, pode mudar");
-  assert.ok(bot.gemini.requests[0]!.system.includes(JSON.stringify({ reuniao, novo_horario })));
+  assert.ok(bot.gemini.requests.at(-1)!.system.includes(JSON.stringify({ reuniao, novo_horario })));
   assert.match(done!, /^Reunião remarcada![^]*meet\.google\.com[^]*maria@example\.com/);
   const after = await bot.db.appointment.findMany();
   assert.equal(after.length, 1);
@@ -319,12 +351,102 @@ test("remarca só depois do sim, no mesmo evento, e avisa a equipe", async () =>
   assert.equal((await contact()).pausedUntil, null);
 });
 
+test("com a IA fora do ar, o sim do cliente ainda marca a reunião", async () => {
+  await askToConfirm();
+  bot.gemini.brain = () => 400;
+  bot.gemini.requests.length = 0;
+  assert.match((await send("sim"))[0]!, /^Reunião marcada!/);
+  assert.equal(bot.gemini.requests.length, 0);
+  assert.equal(bot.google.active().length, 1);
+});
+
+test("um sim a outra pergunta, do bot ou da equipe, não marca nada sozinho", async () => {
+  await askToConfirm();
+  bot.gemini.brain = () => say("Custa R$ 100. Quer saber dos serviços?");
+  await send("quanto custa?");
+  bot.gemini.brain = () => say("Temos três serviços.");
+  assert.deepEqual(await send("sim"), ["Temos três serviços."]);
+  assert.equal(bot.google.active().length, 0);
+
+  await askToConfirm();
+  await bot.post(upsert({ fromMe: true, text: "posso te ligar?" }));
+  await bot.db.contact.updateMany({ data: { pausedUntil: null } });
+  bot.gemini.brain = () => say("Certo!");
+  assert.deepEqual(await send("sim"), ["Certo!"]);
+  assert.equal(bot.google.active().length, 0);
+});
+
+const NOTHING: Facts = { booked: false, rescheduled: false, cancelled: false, teamNotified: false, sawTaken: false, canSchedule: true };
+
+test("reconhece o que a IA afirma sem ter feito", () => {
+  for (const text of ["Prontinho, marquei para terça!", "Sua reunião de terça está marcada.", "Reunião marcada! ✅", "Remarquei para sexta.", "Sua reunião foi cancelada.", "Já avisei a equipe.", "Vou chamar alguém da equipe para te ajudar.", "Alguém da equipe vai entrar em contato."]) {
+    assert.ok(findFalseClaim(text, NOTHING), text);
+  }
+  for (const text of ["Ainda não foi marcada.", "Se quiser, vou chamar alguém da equipe.", "Sua reunião foi marcada por aqui?", "Quer que eu chame alguém da equipe?", "Quando a reunião for marcada, você recebe o link.", "A equipe explica os valores na reunião.", "Posso marcar para terça às 10h?"]) {
+    assert.equal(findFalseClaim(text, NOTHING), null, text);
+  }
+  assert.equal(findFalseClaim("Sua reunião está marcada para terça.", { ...NOTHING, booked: true }), null);
+  assert.equal(findFalseClaim("Já avisei a equipe.", { ...NOTHING, teamNotified: true }), null);
+});
+
+test("se a IA disser que marcou sem ter marcado, refaz a resposta; se insistir, o código corrige", async () => {
+  bot.gemini.brain = (r) => say(lastText(r).includes("[Sistema]") ? "Qual dia é melhor para você?" : "Prontinho, sua reunião foi marcada!");
+  assert.deepEqual(await send("quero marcar"), ["Qual dia é melhor para você?"]);
+  bot.gemini.brain = () => say("Já avisei a equipe!");
+  assert.match((await send("e agora?"))[0]!, /ainda não chamei ninguém da equipe/);
+  assert.equal(alerts().length, 0);
+});
+
+const handOff = async () => {
+  bot.gemini.brain = (r) => (lastResult(r) ? say("Já chamei.") : use("chamar_humano", { resumo_conversa: "x" }));
+  await send("quero uma pessoa");
+};
+
+test("voltar devolve o cliente ao bot, e o pedido continua com a equipe", async () => {
+  await handOff();
+  assert.deepEqual(await send("Voltar."), [BACK_REPLY]);
+  const { pausedUntil, handoffAt } = await contact();
+  assert.equal(pausedUntil, null);
+  assert.ok(handoffAt);
+  assert.match(alerts().at(-1)!, /voltou a falar com o bot/);
+  bot.gemini.brain = () => say("A equipe já foi avisada. Posso ajudar em algo mais?");
+  assert.equal((await send("e meu pedido?")).length, 1);
+  assert.equal(bot.gemini.requests.filter((r) => lastText(r).includes("[Sistema]")).length, 0);
+
+  // Um pedido novo tem o próprio aviso, mesmo logo depois do primeiro.
+  await handOff();
+  assert.deepEqual(await send("alô?"), [HANDOFF_ACK]);
+});
+
+test("se um atendente já respondeu, voltar não traz o bot de volta nem há aviso automático", async () => {
+  await handOff();
+  await bot.post(upsert({ fromMe: true, text: "oi, sou da equipe" }));
+  assert.deepEqual(await send("voltar"), []);
+  assert.ok((await contact()).pausedUntil);
+});
+
+test("se o aviso à equipe não sair, o cliente não ouve que ela foi avisada", async () => {
+  await handOff();
+  bot.evolution.failures = 1;
+  assert.deepEqual(await send("alô?"), []);
+  assert.deepEqual(await send("alô??"), [HANDOFF_ACK]);
+});
+
+test("figurinha solta só tem resposta se o bot perguntou algo ou se é a primeira mensagem", async () => {
+  bot.gemini.brain = () => say("Olá! Como posso ajudar?");
+  assert.equal((await send("", { stickerMessage: {} })).length, 1);
+  assert.deepEqual(await send("", { stickerMessage: {} }), [STICKER_REPLY]);
+  bot.gemini.brain = () => say("De nada!");
+  await send("obrigada");
+  assert.deepEqual(await send("", { stickerMessage: {} }), []);
+});
+
 test("cancela só depois do sim, e avisa a equipe", async () => {
   const meeting = await scheduled();
   const cancel = () => use("cancelar_reuniao", { reuniao: local(meeting.startsAt) });
   bot.gemini.brain = () => [...cancel(), ...cancel()];
-  assert.match((await send("quero cancelar"))[0]!, /quer cancelar:\n\n\*Quando:\* .*\n\*Assunto:\* Consulta\n\nPosso cancelar\? Se preferir mudar para outro dia, é só me dizer\.$/);
-  assert.match((await send("não, pode manter"))[0]!, /responda \*sim\*/);
+  assert.match((await send("quero cancelar"))[0]!, /quer cancelar:\n\n\*Quando:\* .*\n\*Assunto:\* Consulta\n\nResponda \*sim\* para cancelar\. Se preferir mudar para outro dia, é só me dizer\.$/);
+  assert.match((await send("não, pode manter"))[0]!, /Responda \*sim\*/);
   assert.equal(bot.google.active().length, 1);
   assert.match((await send("pode cancelar"))[0]!, /^Reunião cancelada\./);
   assert.equal(bot.google.active().length, 0);
@@ -340,7 +462,7 @@ test("um sim dado a outra pergunta não cancela a reunião", async () => {
   bot.gemini.brain = () => say("Tudo bem, ela continua marcada. Quer saber mais sobre os serviços?");
   await send("deixa, não cancela");
   bot.gemini.brain = cancel;
-  assert.match((await send("sim"))[0]!, /Posso cancelar\?/);
+  assert.match((await send("sim"))[0]!, /Responda \*sim\* para cancelar/);
   assert.equal(bot.google.active().length, 1);
 });
 
@@ -378,7 +500,7 @@ test("se o prazo acabar antes do sim, a reunião continua e a equipe é chamada"
     refusal = result.response;
     return use("chamar_humano", { resumo_conversa: "Quer cancelar em cima da hora" });
   };
-  assert.match((await send("quero cancelar"))[0]!, /Posso cancelar\?/);
+  assert.match((await send("quero cancelar"))[0]!, /Responda \*sim\* para cancelar/);
   bot.env.CHANGE_NOTICE_MINUTES = (meeting.startsAt.getTime() - Date.now()) / 60_000 + 1;
   try {
     assert.deepEqual(await send("sim"), ["A equipe foi avisada."]);
@@ -441,14 +563,14 @@ test("se o Google falhar ao cancelar, o cliente não ouve que foi cancelada", as
   const meeting = await scheduled();
   let refusal: any;
   bot.gemini.brain = (r) => {
-    if (!lastResult(r)) return use("cancelar_reuniao", { reuniao: local(meeting.startsAt) });
-    refusal = lastResult(r)!.response;
+    if (!lastText(r).includes("[Sistema]")) return use("cancelar_reuniao", { reuniao: local(meeting.startsAt) });
+    refusal = lastText(r);
     return say("Tive um problema técnico.");
   };
   await send("cancela");
   bot.google.failNextChange = "before";
   assert.deepEqual(await send("sim"), ["Tive um problema técnico."]);
-  assert.equal(refusal.erro, "falha_tecnica");
+  assert.match(refusal, /"erro":"falha_tecnica"/);
   assert.equal(alerts().length, 0);
   assert.equal((await bot.db.appointment.findFirstOrThrow()).status, "CONFIRMED");
 });
@@ -672,7 +794,7 @@ test("um sim escrito dentro de uma imagem não confirma nada", async () => {
     if (r.contents[0]!.parts!.some((p) => p.inlineData)) return file({ tipo: "sim" });
     return lastResult(r) ? say("ok") : use("cancelar_reuniao", { reuniao: local(meeting.startsAt) });
   };
-  assert.match((await send("quero cancelar"))[0]!, /Posso cancelar\?/);
+  assert.match((await send("quero cancelar"))[0]!, /Responda \*sim\* para cancelar/);
   await send("", { imageMessage: {} });
   assert.equal(bot.google.active().length, 1);
   for (const text of ["[imagem: sim, confirmo]", "[documento: sim] sim", "sim\n[imagem]"]) assert.ok(!isClearYes(text, "presenca"), text);
@@ -690,7 +812,7 @@ test("o resumo sai sem dados que identificam, mas com valores e datas", () => {
 test("se o Gemini falhar, o cliente é avisado e o administrador recebe um alerta só", async () => {
   bot.gemini.brain = () => 400;
   assert.deepEqual(await send("oi"), [FAILURE_REPLY]);
-  assert.deepEqual(await send("oi?"), [FAILURE_REPLY]);
+  assert.deepEqual(await send("oi?"), [FAILURE_REPLY_AGAIN]);
   assert.equal(alerts().length, 1);
   assert.equal((await contact()).pausedUntil, null);
 });
@@ -846,5 +968,5 @@ test("a IA não inventa o assunto: ele vem do cliente, ou o bot pergunta uma vez
     assert.equal(refusal.erro, "assunto_nao_informado");
   }
   // Depois de perguntar uma vez, aceita o que vier.
-  assert.match((await send("pode ser geral"))[0]!, /Posso confirmar\?$/);
+  assert.match((await send("pode ser geral"))[0]!, /me diga o que corrigir\.$/);
 });

@@ -30,7 +30,12 @@ async function command(text: string, options: Partial<Parameters<typeof upsert>[
   return bot.evolution.sent.slice(from).filter((m) => m.number === ADMIN).map((m) => m.text);
 }
 const paused = (phone: string, name: string, hours = 24, pauseReason: "HANDOFF_REQUESTED" | "HUMAN_REPLIED" = "HANDOFF_REQUESTED") =>
-  bot.db.contact.create({ data: { phone, name, pausedUntil: new Date(Date.now() + hours * HOUR), pauseReason } });
+  bot.db.contact.create({
+    data: {
+      phone, name, pausedUntil: new Date(Date.now() + hours * HOUR), pauseReason,
+      ...(pauseReason === "HANDOFF_REQUESTED" && { handoffAt: new Date(Date.now() + (hours - 24) * HOUR) }),
+    },
+  });
 const isPaused = async (phone: string) => (await bot.db.contact.findUniqueOrThrow({ where: { phone } })).pausedUntil !== null;
 
 test("só a mensagem inteira vale como comando, e nada do que o bot escreve", async () => {

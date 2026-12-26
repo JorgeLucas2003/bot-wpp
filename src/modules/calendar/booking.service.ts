@@ -152,6 +152,13 @@ export class BookingService {
     return startsAt.getTime() - Date.now() >= this.hours.CHANGE_NOTICE_MINUTES * 60_000;
   }
 
+  /** Como o cliente muda a reunião depois, para ir junto da confirmação. */
+  get howToChange(): string {
+    const minutes = this.hours.CHANGE_NOTICE_MINUTES;
+    const notice = minutes % 60 === 0 ? `${minutes / 60} hora${minutes === 60 ? "" : "s"}` : `${minutes} minutos`;
+    return `Se precisar remarcar ou cancelar, é só escrever aqui${minutes > 0 ? ` até ${notice} antes` : ""}.`;
+  }
+
   /** Quando são as próximas reuniões do cliente. */
   async upcomingStarts(contactId: string): Promise<Date[]> {
     const where = { contactId, status: "CONFIRMED" as const, startsAt: { gt: new Date() } };

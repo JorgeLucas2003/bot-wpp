@@ -17,6 +17,11 @@ try {
 
 const log = createLogger(env.LOG_LEVEL);
 const db = createDb(env.DATABASE_URL);
+if (!env.GEMINI_API_KEY && env.ALLOWED_PHONES === "*") {
+  // O texto fixo é só para testar a conexão: um cliente de verdade não pode recebê-lo.
+  log.fatal("sem GEMINI_API_KEY, o bot só atende números de teste: preencha a chave ou troque o * de ALLOWED_PHONES");
+  process.exit(1);
+}
 const booking = isGoogleConfigured(env) ? new BookingService(db, new GoogleCalendarClient(env), env, log) : null;
 const gemini = env.GEMINI_API_KEY ? new GeminiClient(env) : null;
 const businessInfo = loadBusinessInfo();

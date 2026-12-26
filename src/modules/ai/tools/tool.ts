@@ -14,6 +14,8 @@ export interface Turn {
   mustSay: MustSay[];
   /** A agenda mostrou, neste turno, que o horário pedido não está livre. */
   sawTaken: boolean;
+  /** A equipe foi avisada neste turno, ou em um pedido que ainda está aberto. */
+  teamNotified: boolean;
 }
 
 export interface MustSay {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import type { Appointment } from "../src/generated/prisma/client.js";
+import { ABSENCE_REPLY } from "../src/modules/reminders/attendance.js";
 import { ADMIN, CLIENT, createHarness, settle, upsert, type Harness } from "./helpers.js";
 
 const HOUR = 3_600_000;
@@ -152,6 +153,22 @@ test("o cliente confirma a presença respondendo sim ao lembrete", async () => {
   await run(2);
   assert.doesNotMatch(bot.evolution.sent.at(-1)!.text, /confirma a presença/);
   assert.match(bot.evolution.sent.at(-1)!.text, /remarcar ou cancelar/);
+});
+
+test("o lembrete diz hoje ou amanhã, com a data completa", async () => {
+  await run(24);
+  assert.match(bot.evolution.sent[0]!.text, /sua reunião é \*amanhã\*\.\n📅 \*\p{L}+-feira, \d\d\/\d\d, \d\d:\d\d\*/u);
+  await run(2);
+  assert.match(bot.evolution.sent.at(-1)!.text, /sua reunião é \*hoje\*/);
+});
+
+test("quem responde não ao lembrete pode remarcar ou cancelar, a não ser com o bot pausado", async () => {
+  await run(24);
+  assert.deepEqual(await answer("Não"), [ABSENCE_REPLY]);
+  assert.equal((await stored()).status, "CONFIRMED");
+  await bot.db.contact.updateMany({ data: { pausedUntil: new Date(Date.now() + 24 * HOUR), pauseReason: "HANDOFF_REQUESTED" } });
+  await run(2);
+  assert.deepEqual(await answer("não"), []);
 });
 
 test("quem não respondeu é perguntado de novo no lembrete de 2 horas", async () => {
