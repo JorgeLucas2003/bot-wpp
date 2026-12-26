@@ -174,7 +174,7 @@ test("a IA não dá bronca em quem repete o pedido", async () => {
   };
   for (const [written, sent] of Object.entries(cases)) {
     bot.gemini.brain = () => say(written);
-    assert.deepEqual(await send("oi"), [sent]);
+    assert.deepEqual(await send("dá às 10h?"), [sent]);
   }
 });
 
@@ -410,17 +410,38 @@ test("o assunto não ganha o que o cliente não disse", async () => {
   assert.equal(await subject("Reunião sobre alvará", "alvará"), "Reunião sobre alvará");
 });
 
-const NOTHING: Facts = { booked: false, rescheduled: false, cancelled: false, teamNotified: false, sawTaken: false, canSchedule: true };
+const NOTHING: Facts = { booked: false, rescheduled: false, cancelled: false, teamNotified: false, sawTaken: false, canSchedule: true, now: DateTime.fromISO("2026-12-26T10:00", { zone: "America/Recife" }), sources: [] };
 
 test("reconhece o que a IA afirma sem ter feito", () => {
   for (const text of ["Prontinho, marquei para terça!", "Sua reunião de terça está marcada.", "Reunião marcada! ✅", "Remarquei para sexta.", "Sua reunião foi cancelada.", "Já avisei a equipe.", "Vou chamar alguém da equipe para te ajudar.", "Alguém da equipe vai entrar em contato."]) {
     assert.ok(findFalseClaim(text, NOTHING), text);
   }
-  for (const text of ["Ainda não foi marcada.", "Se quiser, vou chamar alguém da equipe.", "Sua reunião foi marcada por aqui?", "Quer que eu chame alguém da equipe?", "Quando a reunião for marcada, você recebe o link.", "A equipe explica os valores na reunião.", "Posso marcar para terça às 10h?"]) {
+  for (const text of ["Ainda não foi marcada.", "Se quiser, vou chamar alguém da equipe.", "Sua reunião foi marcada por aqui?", "Quer que eu chame alguém da equipe?", "Quando a reunião for marcada, você recebe o link.", "A equipe explica os valores na reunião.", "Posso marcar para terça?"]) {
     assert.equal(findFalseClaim(text, NOTHING), null, text);
   }
   assert.equal(findFalseClaim("Sua reunião está marcada para terça.", { ...NOTHING, booked: true }), null);
   assert.equal(findFalseClaim("Já avisei a equipe.", { ...NOTHING, teamNotified: true }), null);
+});
+
+test("reconhece horário que não veio da agenda e dia da semana errado", () => {
+  const facts = { ...NOTHING, sources: ["09:00 18:00", '{"2026-12-28 (segunda-feira)":["09:45","14:00"]}', "tem às 10h?"] };
+  for (const text of ["Tenho às 09:45 ou às 14:00.", "Tenho 9h45.", "Pode ser às 2 da tarde?", "Às 10h não consigo.", "Lembro você 24h e 2 horas antes.", "Dura 45 minutos.", "Amanhã, domingo, não abrimos.", "Na terça-feira (29/12) às 09:00.", "Depois de amanhã, segunda, às 9h45.", "Dia 04/01, na segunda-feira, 04/01."]) {
+    assert.equal(findFalseClaim(text, facts), null, text);
+  }
+  for (const text of ["Tenho às 10:30.", "Consigo às 11h.", "Posso marcar para amanhã, terça-feira (29/12), às 09:00.", "Na segunda, 29/12, às 09:00.", "Hoje, segunda, às 09:00."]) {
+    assert.ok(findFalseClaim(text, facts), text);
+  }
+});
+
+test("a IA que inventa um horário consulta a agenda antes de o cliente ver", async () => {
+  bot.gemini.brain = (r) => {
+    const result = lastResult(r);
+    if (result) return say(`Tenho às ${pick(r).slice(11)}.`);
+    return lastText(r).includes("[Sistema]") ? use("consultar_agenda", period()) : say("Posso marcar às 03:10.");
+  };
+  assert.match((await send("tem horário?"))[0]!, /^Tenho às \d\d:\d\d\.$/);
+  bot.gemini.brain = () => say("Posso marcar às 03:10.");
+  assert.match((await send("tem outro?"))[0]!, /me confundi com os horários/);
 });
 
 test("se a IA disser que marcou sem ter marcado, refaz a resposta; se insistir, o código corrige", async () => {

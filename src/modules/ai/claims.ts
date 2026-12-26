@@ -1,3 +1,5 @@
+import { DateTime } from "luxon";
+
 /** O que a IA pode afirmar nesta resposta sem estar inventando. */
 export interface Facts {
   /** O cliente tem reunião marcada, e nenhuma nova esperando a confirmação dele. */
@@ -11,6 +13,9 @@ export interface Facts {
   /** A agenda mostrou, neste turno, que o horário pedido não está livre. */
   sawTaken: boolean;
   canSchedule: boolean;
+  now: DateTime;
+  /** Os textos de onde um horário pode ter vindo: a conversa, o que a agenda devolveu e os dados do escritório. */
+  sources: string[];
 }
 
 interface Correction {
@@ -46,7 +51,41 @@ const NOT_A_CLAIM = /\?$|(?<!\p{L})(?:não|nao|nunca|se|caso|quando|assim que|de
 const claims = (reply: string, pattern: RegExp) =>
   reply.split(/(?<=[.!?])\s+|\n+/).some((sentence) => pattern.test(sentence) && !NOT_A_CLAIM.test(sentence.trim()));
 
+const MIXED_UP = "Desculpe, me confundi com os horários. Pode me dizer de novo qual dia e horário você prefere?";
 const NOT_SENT = "Essa resposta não foi enviada. Não mencione este aviso.";
+
+const CLOCK = /(?<![\d/:])([01]?\d|2[0-3])(?::|h)([0-5]\d)(?!\d)/gi;
+const FULL_HOUR = /(?<![\d/:])([01]?\d|2[0-3])(?:h(?!\d)|\s+horas?\b)/gi;
+// "2 horas antes" e "24h" são prazos. Na resposta, a hora cheia só conta como horário depois de "às".
+const AT_HOUR = /(?<!\p{L})[àa]s\s+([01]?\d|2[0-3])(?![\d:/]|h\d)/giu;
+
+/** Os horários do texto, em minutos do dia. */
+const times = (text: string, ...patterns: RegExp[]) =>
+  patterns.flatMap((pattern) => [...text.matchAll(pattern)].map((m) => Number(m[1]) * 60 + Number(m[2] ?? 0)));
+
+function hasUnknownTime(reply: string, sources: string[]): boolean {
+  const known = new Set(sources.flatMap((text) => times(text, CLOCK, FULL_HOUR, AT_HOUR)));
+  // "Às 2" pode ser 14:00.
+  return times(reply, CLOCK, AT_HOUR).some((t) => !known.has(t) && !(t < 720 && known.has(t + 720)));
+}
+
+const WEEKDAYS = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"];
+const DAY = `(${WEEKDAYS.join("|")})(?:-feira)?`;
+const RELATIVE_DAY = new RegExp(`(?<!\\p{L})(?<!depois de )(hoje|amanhã)[\\s,(*]{1,4}${DAY}(?!\\p{L})`, "giu");
+const DATED_DAY = new RegExp(`(?<!\\p{L})${DAY}[\\s,(*]{1,4}(?:dia )?(\\d{1,2})/(\\d{1,2})(?!\\d)`, "giu");
+
+/** "Amanhã, terça" em um sábado, ou "segunda, 29/12" quando 29/12 é terça. */
+function hasWrongDay(reply: string, now: DateTime): boolean {
+  const isDay = (date: DateTime, weekday: string) => WEEKDAYS[date.weekday - 1] === weekday.toLowerCase();
+  const relative = [...reply.matchAll(RELATIVE_DAY)].some(([, word, weekday]) => !isDay(now.plus({ days: word!.toLowerCase() === "hoje" ? 0 : 1 }), weekday!));
+  return relative || [...reply.matchAll(DATED_DAY)].some(([, weekday, day, month]) => {
+    const [closest] = [-1, 0, 1]
+      .map((years) => DateTime.fromObject({ year: now.year + years, month: Number(month), day: Number(day) }, { zone: now.zone }))
+      .filter((date) => date.isValid)
+      .sort((a, b) => Math.abs(a.diff(now).toMillis()) - Math.abs(b.diff(now).toMillis()));
+    return closest === undefined || !isDay(closest, weekday!);
+  });
+}
 
 /** Procura na resposta algo que não aconteceu. Só o prompt não bastava: o modelo leve às vezes afirma o que ainda não fez. */
 export function findFalseClaim(reply: string, facts: Facts): Correction | null {
@@ -55,7 +94,15 @@ export function findFalseClaim(reply: string, facts: Facts): Correction | null {
       again:
         "[Sistema] Você escreveu que o horário foi ocupado, mas a agenda não mostrou isso agora. " +
         `Chame consultar_agenda com horario_pedido e responda ao cliente só com o que ela devolver. ${NOT_SENT}`,
-      safe: "Desculpe, me confundi com os horários. Pode me dizer de novo qual dia e horário você prefere?",
+      safe: MIXED_UP,
+    };
+  }
+  if (facts.canSchedule && (hasUnknownTime(reply, facts.sources) || hasWrongDay(reply, facts.now))) {
+    return {
+      again:
+        "[Sistema] Você escreveu um horário que a agenda não mostrou agora, ou um dia da semana que não bate com a data. " +
+        `Chame consultar_agenda e ofereça só o que ela devolver. Confira "hoje" e "amanhã" pela data atual. ${NOT_SENT}`,
+      safe: MIXED_UP,
     };
   }
   if (
