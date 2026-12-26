@@ -149,8 +149,8 @@ function describeDays(now: DateTime, hours: BookingRules): string {
   const today = canMeetToday(now, hours)
     ? ""
     : `\nHoje não dá mais para marcar reunião, porque ${open(now) ? "não há mais tempo hoje" : `não há reuniões ${now.weekday > 5 ? "no" : "na"} ${now.toFormat("cccc")}`}. Não ofereça hoje.`;
-  const next = [1, 2, 3, 4, 5, 6, 7].map((days) => now.plus({ days })).filter(open).slice(0, 3);
-  return `${today}\nPróximos dias com reuniões: ${next.map((day) => day.toFormat("cccc (dd/MM)")).join(", ")}. Nunca sugira um dia sem reuniões.`;
+  const next = [1, 2, 3, 4, 5, 6, 7].map((days) => now.plus({ days })).filter(open);
+  return `${today}\nO escritório atende toda semana em: ${hours.BUSINESS_DAYS.map((d) => WEEKDAYS[d - 1]).join(", ")}. As próximas datas são ${next.map((day) => day.toFormat("cccc (dd/MM)")).join(", ")}, e assim por diante. Nunca sugira um dia sem atendimento.`;
 }
 
 const isoLocal = (date: Date, timezone: string) => DateTime.fromJSDate(date, { zone: timezone }).toFormat("yyyy-MM-dd'T'HH:mm");

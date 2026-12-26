@@ -440,7 +440,7 @@ test("não oferece amanhã sem atendimento, nem conta uma reunião que não exis
     assert.ok(findFalseClaim(text, facts), text);
     assert.equal(findFalseClaim(text, { ...facts, openTomorrow: true }), null, text);
   }
-  for (const text of ["Amanhã não temos reuniões.", "Depois de amanhã, segunda, está bom?", "Você pode ter até duas reuniões.", "Sua reunião é quarta-feira, 30/12, às 09:45."]) {
+  for (const text of ["Amanhã não temos reuniões.", "Amanhã é domingo, e só atendemos de segunda a sexta. Pode ser na segunda-feira?", "Depois de amanhã, segunda, está bom?", "Você pode ter até duas reuniões.", "Sua reunião é quarta-feira, 30/12, às 09:45."]) {
     assert.equal(findFalseClaim(text, facts), null, text);
   }
   const twice = "Você tem uma reunião agendada para quarta-feira, 30/12, às 09:45, e outra no mesmo dia, às 09:45.";

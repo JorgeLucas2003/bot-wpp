@@ -93,8 +93,9 @@ function hasWrongDay(reply: string, now: DateTime): boolean {
 
 const sentences = (text: string) => text.split(/(?<=[.!?])\s+|\n+/);
 
+// "Amanhã é domingo, e só atendemos de segunda a sexta." explica, não oferece.
 const offersTomorrow = (reply: string) =>
-  sentences(reply).some((s) => /(?<!\p{L})(?<!depois de )amanhã(?!\p{L})/iu.test(s) && !/(?<!\p{L})(?:não|nem|fechad[oa]|sem)(?!\p{L})/iu.test(s));
+  sentences(reply).some((s) => /(?<!\p{L})(?<!depois de )amanhã(?!\p{L})/iu.test(s) && !/(?<!\p{L})(?:não|nem|fechad[oa]|sem)(?!\p{L})/iu.test(s) && !/(?<!\p{L})(?:só (?:atende|temos|há)|amanhã (?:já )?é (?:sábado|domingo))[^?]*$/iu.test(s));
 
 const saysTwoMeetings = (reply: string) =>
   sentences(reply).some((s) => /(?<!\p{L})(?:você (?:já )?tem|suas?)(?!\p{L})/iu.test(s) && /\bduas reuniões|\be outra\b[^.!?\n]*\d{1,2}[:h]\d{2}/iu.test(s));
